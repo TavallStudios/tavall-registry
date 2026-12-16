@@ -203,6 +203,17 @@ public interface IModuleLifecycleRegistry extends AutoCloseable {
     Optional<ModuleSnapshot> findModule(ModuleId moduleId);
 
     /**
+     * Reports what a module is running: its artifact, live scoped instances, health and cleanup progress.
+     * Safe from any thread. The report observes only; it never loads or starts anything.
+     *
+     * @param moduleId the module ID; must not be null
+     * @return the report, or empty when the module is not registered
+     */
+    default Optional<ModuleGenerationReport> reportGeneration(ModuleId moduleId) {
+        return Optional.empty();
+    }
+
+    /**
      * Lists all registered module snapshots sorted by module ID.
      *
      * @return immutable list of module snapshots

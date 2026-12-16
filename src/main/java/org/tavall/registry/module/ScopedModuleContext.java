@@ -3,6 +3,7 @@ package org.tavall.registry.module;
 import org.tavall.dependency.GenerationOwnedDependencyAccess;
 import org.tavall.dependency.maps.interfaces.IDependencyMap;
 import org.tavall.dependency.metadata.interfaces.IDependencyMetaData;
+import org.tavall.registry.module.instance.ModuleInstanceRegistry;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -11,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Generation-scoped execution and dependency context for a loaded module instance.
@@ -37,9 +39,14 @@ public final class ScopedModuleContext implements IModuleContext {
     // Exact instance tracking for generation ownership
     private final Map<Class<?>, Object> boundInstancesByToken = new LinkedHashMap<>();
     private final Deque<OwnedResource> resources = new ArrayDeque<>();
+    // Bindings that replace the running generation's only once this generation takes over
+    private final Map<Class<?>, Object> stagedInstancesByToken = new ConcurrentHashMap<>();
+    private final ModuleInstanceRegistry instances = new ModuleInstanceRegistry();
 
-    private boolean closed;
-    private boolean quiescing;
+    private ScopedModuleContext predecessor;
+    private volatile int resourceCount;
+    private volatile boolean closed;
+    private volatile boolean quiescing;
     private ResidualObligationPolicy residualPolicy = ResidualObligationPolicy.none();
 
     /**
@@ -63,6 +70,59 @@ public final class ScopedModuleContext implements IModuleContext {
         this.generation = generation;
         this.dependencyMap = Objects.requireNonNull(dependencyMap, "dependencyMap");
         this.hostBoundaryAssertion = Objects.requireNonNull(hostBoundaryAssertion, "hostBoundaryAssertion");
+    }
+
+    /**
+     * Creates the context of a generation that starts while {@code running} keeps serving. Where it registers a
+     * token the running generation holds, the binding is staged and changes hands in {@link #takeOver()}.
+     *
+     * @param running    context of the generation that keeps serving; must not be null
+     * @param descriptor descriptor of the new generation; must not be null
+     * @param generation positive generation sequence number
+     * @return the new generation's context
+     */
+    static ScopedModuleContext replacing(ScopedModuleContext running, ModuleDescriptor descriptor, long generation) {
+        ScopedModuleContext context = new ScopedModuleContext(
+                descriptor, generation, running.dependencyMap, running.hostBoundaryAssertion);
+        context.predecessor = running;
+        return context;
+    }
+
+    /**
+     * Moves every staged binding from the replaced generation to this one. Either all bindings move or none do.
+     */
+    void takeOver() {
+        assertHostBoundary("takeOver");
+        requireOpen();
+        Map<Class<?>, Object> displaced = new LinkedHashMap<>();
+        try {
+            for (Map.Entry<Class<?>, Object> staged : stagedInstancesByToken.entrySet()) {
+                IDependencyMetaData<?, ?> current = dependencyMap.findMetaData(staged.getKey());
+                Object previous = current == null ? null : current.getDependencyInstance();
+                boundInstancesByToken.put(staged.getKey(), bind(staged.getKey(), staged.getValue()));
+                if (previous != null) {
+                    displaced.put(staged.getKey(), previous);
+                }
+            }
+        } catch (RuntimeException failure) {
+            displaced.forEach((type, previous) -> {
+                boundInstancesByToken.remove(type);
+                bind(type, previous);
+            });
+            throw failure;
+        }
+        stagedInstancesByToken.clear();
+        predecessor = null;
+    }
+
+    private <T> T bind(Class<T> type, Object instance) {
+        T replacement = type.cast(instance);
+        return dependencyMap.replaceInstance(type, () -> replacement);
+    }
+
+    /** @return whether this generation registered exactly {@code instance} under {@code type} */
+    private boolean holds(Class<?> type, Object instance) {
+        return boundInstancesByToken.get(type) == instance;
     }
 
     private void assertHostBoundary(String operation) {
@@ -103,6 +163,10 @@ public final class ScopedModuleContext implements IModuleContext {
             IDependencyMetaData<?, ?> existingMeta = dependencyMap.findMetaData(type);
             Object existingInstance = existingMeta == null ? null : existingMeta.getDependencyInstance();
             if (existingInstance != null && existingInstance != instance) {
+                if (predecessor != null && predecessor.holds(type, existingInstance)) {
+                    stagedInstancesByToken.put(type, instance);
+                    return instance;
+                }
                 throw new IllegalStateException(
                         "Registration collision: token " + type.getName() + " is already registered by instance "
                                 + existingInstance.getClass().getName() + "; module " + descriptor.id() + " cannot overwrite borrowed token"
@@ -122,6 +186,11 @@ public final class ScopedModuleContext implements IModuleContext {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(replacement, "replacement");
 
+        if (stagedInstancesByToken.containsKey(type)) {
+            stagedInstancesByToken.put(type, replacement);
+            return replacement;
+        }
+
         // Reject borrowed token mutations: can only replace what this generation context registered
         if (!boundInstancesByToken.containsKey(type)) {
             throw new IllegalStateException(
@@ -140,7 +209,7 @@ public final class ScopedModuleContext implements IModuleContext {
         assertHostBoundary("removeDependency");
         Objects.requireNonNull(type, "type");
 
-        if (!boundInstancesByToken.containsKey(type)) {
+        if (stagedInstancesByToken.remove(type) != null || !boundInstancesByToken.containsKey(type)) {
             return;
         }
 
@@ -159,7 +228,8 @@ public final class ScopedModuleContext implements IModuleContext {
     @Override
     public <T> T findDependency(Class<T> type) {
         Objects.requireNonNull(type, "type");
-        return dependencyMap.findInstance(type);
+        Object staged = stagedInstancesByToken.get(type);
+        return staged == null ? dependencyMap.findInstance(type) : type.cast(staged);
     }
 
     @Override
@@ -172,6 +242,17 @@ public final class ScopedModuleContext implements IModuleContext {
             throw new IllegalArgumentException("resource description must not be blank");
         }
         resources.addLast(new OwnedResource(description.trim(), resource));
+        resourceCount = resources.size();
+    }
+
+    /** @return how many closeable resources the generation holds; safe from any thread */
+    int resourceCount() {
+        return resourceCount;
+    }
+
+    @Override
+    public ModuleInstanceRegistry instances() {
+        return instances;
     }
 
     @Override
@@ -233,9 +314,19 @@ public final class ScopedModuleContext implements IModuleContext {
             return;
         }
         closed = true;
+        predecessor = null;
+        stagedInstancesByToken.clear();
         Exception aggregateFailure = null;
 
-        // 1. Release owned resources in LIFO order
+        // 1. Close what endpoints, Accounts, sessions and requests still hold; they may use the resources below
+        try {
+            instances.close();
+        } catch (RuntimeException ex) {
+            aggregateFailure = new Exception("Failed to close one or more resources for module " + descriptor.id());
+            aggregateFailure.addSuppressed(ex);
+        }
+
+        // 2. Release owned resources in LIFO order
         while (!resources.isEmpty()) {
             OwnedResource resource = resources.removeLast();
             try {
@@ -248,7 +339,9 @@ public final class ScopedModuleContext implements IModuleContext {
             }
         }
 
-        // 2. Detach our exact registered instances from host dependency map
+        resourceCount = 0;
+
+        // 3. Detach our exact registered instances from host dependency map
         List<Map.Entry<Class<?>, Object>> entries = new ArrayList<>(boundInstancesByToken.entrySet());
         boundInstancesByToken.clear();
 
