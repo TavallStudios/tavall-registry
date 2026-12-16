@@ -900,7 +900,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         try {
             participant.onActivate(entry.context());
             return null;
-        } catch (RuntimeException | LinkageError failure) {
+        } catch (RuntimeException failure) {
             return failure;
         }
     }

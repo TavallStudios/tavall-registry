@@ -7,7 +7,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
 
 /**
  * Replaces a running module generation without an interval in which nobody serves
@@ -36,17 +35,16 @@ final class GenerationHandoverCoordinator {
         hostBoundary.assertHostBoundary("handOver");
         IModuleLifecycleParticipant running = entry.activeParticipant();
         ScopedModuleContext runningContext = entry.context();
-        IModuleLifecycleParticipant replacement;
-        try {
-            replacement = Objects.requireNonNull(entry.createParticipantInstance(), "The module supplied no replacement");
-        } catch (RuntimeException | LinkageError failure) {
-            return CompletableFuture.completedFuture(Optional.of(ModuleFailure.from("reload_prepare_failed", failure)));
+        IModuleLifecycleParticipant replacement = entry.createParticipantInstance();
+        if (replacement == null) {
+            return CompletableFuture.completedFuture(Optional.of(
+                    ModuleFailure.of("reload_prepare_failed", "The module supplied no replacement")));
         }
         ScopedModuleContext replacementContext =
                 ScopedModuleContext.replacing(runningContext, entry.descriptor(), entry.reserveGeneration());
 
         CompletableFuture<Optional<ModuleFailure>> outcome = new CompletableFuture<>();
-        attempt(() -> replacement.onLoadAsync(replacementContext))
+        replacement.onLoadAsync(replacementContext)
                 .thenCompose(loaded -> replacement.onStartAsync(replacementContext))
                 .whenComplete((started, startFailure) -> hostBoundary.marshalToHost(() -> {
                     if (startFailure != null) {
@@ -88,7 +86,7 @@ final class GenerationHandoverCoordinator {
         }
         try {
             replacement.onActivate(replacementContext);
-        } catch (RuntimeException | LinkageError failure) {
+        } catch (RuntimeException failure) {
             running.onActivate(runningContext);
             return Optional.of(ModuleFailure.from("reload_activation_failed", failure));
         }
@@ -118,10 +116,10 @@ final class GenerationHandoverCoordinator {
 
         CompletionStage<Throwable> drained = !started
                 ? CompletableFuture.completedFuture(null)
-                : failureOf(() -> participant.onQuiesceAsync(context))
-                        .thenCompose(quiesceFailure -> failureOf(() -> participant.onDrainAsync(context))
+                : failureOf(participant.onQuiesceAsync(context))
+                        .thenCompose(quiesceFailure -> failureOf(participant.onDrainAsync(context))
                                 .thenApply(drainFailure -> first(quiesceFailure, drainFailure)));
-        drained.thenCompose(earlier -> failureOf(() -> participant.onCloseAsync(context))
+        drained.thenCompose(earlier -> failureOf(participant.onCloseAsync(context))
                         .thenApply(closeFailure -> first(earlier, closeFailure)))
                 .whenComplete((failure, unexpected) -> hostBoundary.marshalToHost(() -> {
                     Throwable broken = first(first(failure, unexpected), closeContext(context));
@@ -144,16 +142,8 @@ final class GenerationHandoverCoordinator {
         return earlier == null ? later : earlier;
     }
 
-    private static CompletionStage<Throwable> failureOf(Supplier<CompletionStage<Void>> step) {
-        return attempt(step).handle((ignored, failure) -> failure);
-    }
-
-    private static CompletionStage<Void> attempt(Supplier<CompletionStage<Void>> step) {
-        try {
-            return step.get();
-        } catch (RuntimeException | LinkageError failure) {
-            return CompletableFuture.failedFuture(failure);
-        }
+    private static CompletionStage<Throwable> failureOf(CompletionStage<Void> step) {
+        return step.handle((ignored, failure) -> failure);
     }
 
     private static Throwable unwrap(Throwable failure) {
