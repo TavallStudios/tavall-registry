@@ -1,5 +1,6 @@
 package org.tavall.registry.module;
 
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
@@ -39,6 +40,19 @@ public interface IModuleLifecycleParticipant {
      */
     default CompletionStage<Void> onStartAsync(IModuleContext context) {
         return CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Invoked when this generation becomes the one that serves: after its first start, after it is enabled again,
+     * and when it takes over from a running generation. Publish routes and listeners here.
+     * <p>
+     * Runs on the host lifecycle boundary and must not block. Throwing refuses the activation: a first start
+     * fails, and a replacement leaves the running generation in charge. A generation whose replacement could
+     * not finish taking over is activated again, so publishing must be repeatable.
+     *
+     * @param context the module execution context
+     */
+    default void onActivate(IModuleContext context) {
     }
 
     /**
@@ -87,5 +101,24 @@ public interface IModuleLifecycleParticipant {
      */
     default ResidualObligationPolicy residualObligationPolicy() {
         return ResidualObligationPolicy.none();
+    }
+
+    /**
+     * How a reload replaces this generation. The registry asks the running generation, so every generation of
+     * a module must answer the same.
+     *
+     * @return the reload order; {@link ModuleReloadOrder#STOP_THEN_START} unless overridden
+     */
+    default ModuleReloadOrder reloadOrder() {
+        return ModuleReloadOrder.STOP_THEN_START;
+    }
+
+    /**
+     * The artifact this generation runs from.
+     *
+     * @return the artifact; empty for a module compiled into its runtime
+     */
+    default Optional<ModuleArtifact> artifact() {
+        return Optional.empty();
     }
 }

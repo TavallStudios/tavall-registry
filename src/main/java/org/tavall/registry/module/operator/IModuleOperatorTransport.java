@@ -25,6 +25,14 @@ public interface IModuleOperatorTransport extends AutoCloseable {
     Optional<ModuleOperatorView> inspect(String moduleId);
 
     /**
+     * @param moduleId module identity
+     * @return what the module runs, or empty when unknown
+     */
+    default Optional<ModuleObservation> observe(String moduleId) {
+        return inspect(moduleId).map(ModuleObservation::of);
+    }
+
+    /**
      * @param moduleId  module identity
      * @param operation operation to preview
      * @return impact preview with any confirmation token
@@ -36,6 +44,15 @@ public interface IModuleOperatorTransport extends AutoCloseable {
      * @return outcome, including refusals
      */
     ModuleOperationOutcome execute(ModuleOperationRequest request);
+
+    /**
+     * @param request artifact to run in the target runtime
+     * @return outcome, including refusals
+     * @throws UnsupportedOperationException when the target hosts no replaceable artifacts
+     */
+    default ModuleOperationOutcome deploy(ModuleDeploymentRequest request) {
+        throw new UnsupportedOperationException("The target runtime hosts no replaceable module artifacts");
+    }
 
     @Override
     default void close() {

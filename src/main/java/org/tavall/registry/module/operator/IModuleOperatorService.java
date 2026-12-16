@@ -28,6 +28,17 @@ public interface IModuleOperatorService {
     Optional<ModuleOperatorView> inspect(String moduleId);
 
     /**
+     * Observes what one module runs: artifact, live scoped instances, health and cleanup progress. Observing
+     * never loads or starts anything.
+     *
+     * @param moduleId module identity
+     * @return the observation, or empty when the module is unknown or outside this surface's scope
+     */
+    default Optional<ModuleObservation> observe(String moduleId) {
+        return inspect(moduleId).map(ModuleObservation::of);
+    }
+
+    /**
      * Previews an operation and returns the confirmation token a destructive operation needs.
      *
      * @param moduleId  module identity
@@ -46,4 +57,17 @@ public interface IModuleOperatorService {
      * @return outcome, including refusals
      */
     ModuleOperationOutcome execute(String actor, ModuleOperationRequest request);
+
+    /**
+     * Runs another artifact of a hosted module without restarting the runtime. The runtime verifies the digest
+     * and keeps the running generation when the new one does not start.
+     *
+     * @param actor   authenticated operator identity
+     * @param request artifact to run
+     * @return outcome, including refusals
+     * @throws UnsupportedOperationException when the runtime hosts no replaceable artifacts
+     */
+    default ModuleOperationOutcome deploy(String actor, ModuleDeploymentRequest request) {
+        throw new UnsupportedOperationException("This runtime hosts no replaceable module artifacts");
+    }
 }

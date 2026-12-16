@@ -52,6 +52,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
     private ModuleStateRegistry stateRegistry;
     private ReplayIdempotencyHandler idempotencyHandler;
     private SystemCascadeCoordinator cascadeCoordinator;
+    private GenerationHandoverCoordinator handoverCoordinator;
     private IModuleLifecycleAuthorizer authorizer;
     private IModuleDesiredStateSnapshotProvider snapshotProvider;
     private IRollbackCompatibilityValidator rollbackValidator;
@@ -130,6 +131,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         this.stateRegistry = new ModuleStateRegistry(runtimeTarget);
         this.idempotencyHandler = new ReplayIdempotencyHandler();
         this.cascadeCoordinator = new SystemCascadeCoordinator(stateRegistry, hostBoundary, bootstrapToken);
+        this.handoverCoordinator = new GenerationHandoverCoordinator(hostBoundary);
         this.configured = true;
 
         // Automatically load and restore previous authoritative desired state snapshot asynchronously
@@ -462,7 +464,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         }
 
         // Increment lifecycle generation
-        long nextGen = entry.lifecycleGeneration() + 1L;
+        long nextGen = entry.reserveGeneration();
         entry.setLifecycleGeneration(nextGen);
 
         ScopedModuleContext context = new ScopedModuleContext(
@@ -487,6 +489,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         loadStage.whenComplete((ignored, failure) -> hostBoundary.marshalToHost(() -> {
             if (failure == null) {
                 entry.transition(ModuleLifecycleState.LOADED);
+                entry.setLoadedAt(entry.lastTransitionAt());
                 entry.setLastFailure(null);
                 ModuleLifecycleResult result = successResult(entry, request.operation(), previousState, true);
                 idempotencyHandler.recordCompletion(request, result);
@@ -607,7 +610,8 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                             ? CompletableFuture.completedFuture(null)
                             : participant.onStartAsync(entry.context());
 
-                    startStage.whenComplete((ignored, failure) -> hostBoundary.marshalToHost(() -> {
+                    startStage.whenComplete((ignored, startFailure) -> hostBoundary.marshalToHost(() -> {
+                        Throwable failure = startFailure == null ? activationFailure(entry) : startFailure;
                         if (failure == null) {
                             entry.transition(ModuleLifecycleState.ENABLED);
                             entry.setLastFailure(null);
@@ -791,13 +795,18 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             return CompletableFuture.completedFuture(fail);
         }
 
+        IModuleLifecycleParticipant oldParticipant = entry.activeParticipant();
+        if (entry.state() == ModuleLifecycleState.ENABLED && oldParticipant != null
+                && oldParticipant.reloadOrder() == ModuleReloadOrder.START_THEN_STOP) {
+            return handOverGeneration(request, entry);
+        }
+
         ModuleLifecycleState previousState = entry.state();
         entry.transition(ModuleLifecycleState.DISABLING);
         if (entry.context() != null) {
             entry.context().setQuiescing(true);
         }
 
-        IModuleLifecycleParticipant oldParticipant = entry.activeParticipant();
         CompletionStage<Void> quiesceStage = oldParticipant == null
                 ? CompletableFuture.completedFuture(null)
                 : oldParticipant.onQuiesceAsync(entry.context());
@@ -823,7 +832,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             entry.clearGenerationReferences();
 
             // Increment lifecycle generation
-            long nextGen = entry.lifecycleGeneration() + 1L;
+            long nextGen = entry.reserveGeneration();
             entry.setLifecycleGeneration(nextGen);
 
             ScopedModuleContext newContext = new ScopedModuleContext(
@@ -841,9 +850,11 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                     ? CompletableFuture.completedFuture(null)
                     : newParticipant.onLoadAsync(newContext).thenCompose(ign -> newParticipant.onStartAsync(newContext));
 
-            startStage.whenComplete((ign, startErr) -> hostBoundary.marshalToHost(() -> {
+            startStage.whenComplete((ign, startFailure) -> hostBoundary.marshalToHost(() -> {
+                Throwable startErr = startFailure == null ? activationFailure(entry) : startFailure;
                 if (startErr == null) {
                     entry.transition(ModuleLifecycleState.ENABLED);
+                    entry.setLoadedAt(entry.lastTransitionAt());
                     entry.setLastFailure(null);
                     ModuleLifecycleResult res = successResult(entry, request.operation(), previousState, true);
                     idempotencyHandler.recordCompletion(request, res);
@@ -860,6 +871,38 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         }, resultFuture));
 
         return resultFuture;
+    }
+
+    /**
+     * Reloads a module that may never stop serving. The replacement's failure is reported on the module, but the
+     * running generation stays enabled and its generation number does not change.
+     */
+    private CompletionStage<ModuleLifecycleResult> handOverGeneration(ModuleLifecycleRequest request, ModuleEntry entry) {
+        return handoverCoordinator.handOver(entry).thenApply(refused -> {
+            ModuleLifecycleResult result;
+            if (refused.isEmpty()) {
+                result = successResult(entry, request.operation(), ModuleLifecycleState.ENABLED, true);
+            } else {
+                entry.setLastFailure(refused.get());
+                result = failureResult(entry, request.operation(), refused.get());
+            }
+            idempotencyHandler.recordCompletion(request, result);
+            return result;
+        });
+    }
+
+    /** Activates the entry's generation and returns what refused it, or null. */
+    private static Throwable activationFailure(ModuleEntry entry) {
+        IModuleLifecycleParticipant participant = entry.activeParticipant();
+        if (participant == null) {
+            return null;
+        }
+        try {
+            participant.onActivate(entry.context());
+            return null;
+        } catch (RuntimeException | LinkageError failure) {
+            return failure;
+        }
     }
 
     private CompletionStage<ModuleLifecycleResult> doUnload(ModuleLifecycleRequest request) {
@@ -1078,6 +1121,13 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
     }
 
     @Override
+    public Optional<ModuleGenerationReport> reportGeneration(ModuleId moduleId) {
+        requireReady();
+        Objects.requireNonNull(moduleId, "moduleId must not be null");
+        return Optional.ofNullable(stateRegistry.get(moduleId)).map(ModuleEntry::reportGeneration);
+    }
+
+    @Override
     public List<ModuleSnapshot> listModules() {
         requireReady();
         return stateRegistry.allSnapshots();
@@ -1277,9 +1327,8 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             });
         }
 
-        return closeStage.whenComplete((ign, err) -> {
-            idempotencyHandler.clear();
-        });
+        return closeStage.thenCompose(ignored -> hostBoundary.dispatchToHost(handoverCoordinator::closeRetiring))
+                .whenComplete((ign, err) -> idempotencyHandler.clear());
     }
 
     @Override

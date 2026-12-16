@@ -1,6 +1,7 @@
 package org.tavall.registry.module;
 
 import org.tavall.dependency.maps.interfaces.IDependencyMap;
+import org.tavall.registry.module.instance.IModuleInstances;
 
 import java.util.List;
 
@@ -97,6 +98,16 @@ public interface IModuleContext extends AutoCloseable {
      * @return list of resource descriptions
      */
     List<String> registeredResourceDescriptions();
+
+    /**
+     * Returns the scoped instances of this generation: what each endpoint, Account, session or request owns.
+     * They close before the generation's resources, so an instance may use a resource while it closes.
+     *
+     * @return the generation's instances; never null
+     */
+    default IModuleInstances instances() {
+        throw new UnsupportedOperationException("This host does not provide scoped module instances");
+    }
 
     /**
      * Returns true if this module context has been closed or unmounted.

@@ -70,6 +70,13 @@ public final class ModuleOperatorService implements IModuleOperatorService {
     }
 
     @Override
+    public Optional<ModuleObservation> observe(String moduleId) {
+        return inspect(moduleId).map(view -> registry.reportGeneration(ModuleId.of(view.moduleId()))
+                .map(report -> ModuleObservation.of(view, report))
+                .orElseGet(() -> ModuleObservation.of(view)));
+    }
+
+    @Override
     public ModuleOperationImpact impact(String moduleId, ModuleLifecycleOperation operation) {
         Objects.requireNonNull(operation, "operation");
         ModuleSnapshot module = find(moduleId)

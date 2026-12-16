@@ -51,6 +51,7 @@ To prevent false claims of capability:
 | :--- | :--- | :--- |
 | **Hot Reload (`RELOAD`)** | **`false` (Unsupported)** | Requires explicit `ModuleDescriptor.reloadSupported(true)` and proven participant eligibility. Attempting to reload an unsupported module returns a typed failure `ModuleFailure.of("reload_not_supported", ...)`. |
 | **Rollback (`ROLLBACK`)** | **`false` (Unsupported)** | Requires explicit `ModuleDescriptor.rollbackSupported(true)`. Attempting to rollback an unsupported module returns a typed failure `ModuleFailure.of("rollback_not_supported", ...)`. |
+| **Gap-free reload** | **`STOP_THEN_START`** | A participant opts in with `reloadOrder() == START_THEN_STOP` (1.4.0). See section 6a. |
 | **Paper / JAR Classloader Isolation** | **External / Adapter-Owned** | In-process lifecycle manages DI generation binding, health, and state transitions. Custom classloader loading, bytecode transformations, or OSGi-style JAR unloading remain the explicit responsibility of the host adapter (e.g. `tavall-mc` Novus runtime). |
 | **Durable Restart Persistence** | **Interface-First Contract** | `IModuleDesiredStateSnapshotProvider` defines snapshot persistence. `InMemoryDesiredStateSnapshotProvider` is strictly an in-memory test double (`isProductionPersistent() == false`) and must not be used for production persistence claims. |
 
@@ -93,6 +94,55 @@ When parent `SYSTEM` is disabled:
 When parent `SYSTEM` is subsequently re-enabled:
 1. Only child `FEATURE` modules whose `desiredState` is `ENABLED` are re-enabled.
 2. Child features that were independently disabled by an operator prior to system disable remain `DISABLED`.
+
+---
+
+## 6a. Replacing a running generation (1.4.0)
+
+A module chooses how a reload replaces it with `IModuleLifecycleParticipant.reloadOrder()`.
+
+| Order | What happens | Use it for |
+| :--- | :--- | :--- |
+| `STOP_THEN_START` (default) | The running generation quiesces, drains and closes. Then its replacement starts. | Modules that cannot run twice at once |
+| `START_THEN_STOP` | The replacement loads, starts and takes over while the running generation serves. Then the old one quiesces, drains and closes. | Modules under constant traffic, such as web pages |
+
+With `START_THEN_STOP`:
+
+- The module stays `ENABLED` and its capabilities stay available for the whole reload.
+- `onActivate` is where a generation goes live. It runs on the host boundary, must not block, and is repeatable.
+- Dependency tokens the running generation holds are staged by the replacement and change hands in one step. An instance that extends `GenerationOwnedDependencyAccess` detaches at that moment, so keep what in-flight work needs inside the generation.
+- A replacement that fails to prepare, start, activate or take over is closed. The running generation and its number do not change. The failure is recorded as `reload_prepare_failed`, `reload_start_failed`, `reload_activation_failed` or `reload_takeover_failed`.
+- A generation number is never used twice, also not after a failed replacement.
+- The reload result does not wait for the old generation. `reportGeneration(moduleId)` shows the generations that still finish, and whether the last one closed cleanly.
+- A runtime that shuts down closes generations that still drain.
+
+## 6b. Scoped instances (1.4.0)
+
+`IModuleContext.instances()` holds what each owner of a generation uses. An owner is an endpoint, an Account, a session or a request.
+
+```java
+Cart cart = context.instances().instance(
+        ModuleInstanceOwner.of(ModuleInstanceScope.SESSION, sessionKey), Cart.class, Cart::new);
+```
+
+| Scope | One instance for | Ends with |
+| :--- | :--- | :--- |
+| `PLATFORM` | every runtime | the release |
+| `RUNTIME` | one process | the generation |
+| `ENDPOINT` | one host the module serves | the generation |
+| `ACCOUNT` | one Account | the Account's release, or the generation |
+| `SESSION` | one session | the session, or the generation |
+| `REQUEST` | one request | the request |
+
+- Concurrent callers with the same owner get the same instance. Different owners never share one.
+- The host releases an owner when it ends, for example on session expiry. The generation closes everything left, newest first, when it retires.
+- A retired generation refuses new instances.
+- Never use a credential or a raw session id as the owner id.
+
+## 6c. What operators see (1.4.0)
+
+- `IModuleOperatorService.observe(moduleId)` adds the artifact, live instance counts, health and cleanup progress to the module view. It observes only: it never creates an instance or loads a class.
+- `IModuleOperatorService.deploy(actor, request)` runs another artifact of a hosted module. Only a runtime with a module loader implements it.
 
 ---
 

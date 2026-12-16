@@ -39,6 +39,11 @@ public final class LocalModuleOperatorTransport implements IModuleOperatorTransp
     }
 
     @Override
+    public Optional<ModuleObservation> observe(String moduleId) {
+        return service.observe(moduleId);
+    }
+
+    @Override
     public ModuleOperationImpact impact(String moduleId, ModuleLifecycleOperation operation) {
         return service.impact(moduleId, operation);
     }
@@ -46,5 +51,10 @@ public final class LocalModuleOperatorTransport implements IModuleOperatorTransp
     @Override
     public ModuleOperationOutcome execute(ModuleOperationRequest request) {
         return service.execute(actor, request);
+    }
+
+    @Override
+    public ModuleOperationOutcome deploy(ModuleDeploymentRequest request) {
+        return service.deploy(actor, request);
     }
 }
