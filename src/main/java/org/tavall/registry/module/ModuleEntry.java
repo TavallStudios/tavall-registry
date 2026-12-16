@@ -195,12 +195,13 @@ public final class ModuleEntry {
     }
 
     /**
-     * Creates a new participant instance from the registered supplier.
+     * Creates a new participant instance from the registered supplier. Never throws: module code that breaks,
+     * here or in a later step, answers with a failed stage.
      *
      * @return new participant instance, or null if stateless
      */
     public synchronized IModuleLifecycleParticipant createParticipantInstance() {
-        return participantSupplier == null ? null : participantSupplier.get();
+        return participantSupplier == null ? null : GuardedParticipant.create(participantSupplier);
     }
 
     /** Reports what this entry runs, without touching the host boundary or creating anything. */

@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "org.tavall"
-version = providers.gradleProperty("tavallRegistryVersion").orElse("1.4.0").get()
+version = providers.gradleProperty("tavallRegistryVersion").orElse("1.4.1").get()
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)

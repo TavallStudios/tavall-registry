@@ -65,6 +65,7 @@ Host environments like Paper/Minecraft require that all state-affecting calls ru
 1. **Thread Serialization**: Every mutation checks `registry.assertHostBoundary()`. If the calling thread does not hold the registry monitor or fails `hostThreadPredicate`, an `IllegalStateException("Host serialization violation: ...")` is thrown immediately.
 2. **Asynchronous Marshalling**: Participant stages (`onStartAsync`, `onQuiesceAsync`, `onDrainAsync`, `onCloseAsync`) return `CompletionStage<Void>`. When these stages complete (even on thread pools or netty worker threads), final transitions and DI unbindings are marshaled back to the host lifecycle boundary via `lifecycleExecutor.execute(...)`.
 3. **Fail-Closed on Drain Failure**: If `onDrainAsync` completes exceptionally, the module transitions immediately to `FAILED`, its DI generation is closed and unbound, and the error is reported via `ModuleLifecycleResult`.
+4. **Broken Module Code Is a Failed Stage** (1.4.1): A participant that throws, returns no stage or cannot be created fails that step like a failed stage does. The caller always gets a result, the module's resources are closed, and a later attempt can succeed.
 
 ---
 
