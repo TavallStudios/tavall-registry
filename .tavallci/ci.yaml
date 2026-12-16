@@ -43,9 +43,16 @@ dependencies:
     substitutions: "org.tavall:tavall-custom-enum-java=:"
 
 requiredChecks:
+  - compilation
   - quality
 
 checks:
+  compilation:
+    executor: gradle
+    networkMode: PUBLIC
+    tasks:
+      - classes
+      - testClasses
   quality:
     executor: gradle
     networkMode: PUBLIC
