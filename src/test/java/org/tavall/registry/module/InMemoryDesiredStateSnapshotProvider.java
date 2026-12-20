@@ -30,14 +30,14 @@ public final class InMemoryDesiredStateSnapshotProvider implements IModuleDesire
             return Optional.ofNullable(storage.get(target));
         }
 
-        public synchronized boolean cas(RuntimeTarget target, long expectedConfigGeneration, ModuleDesiredStateSnapshot newSnapshot) {
+        public synchronized boolean cas(RuntimeTarget target, long expectedConfigurationRevision, ModuleDesiredStateSnapshot newSnapshot) {
             Objects.requireNonNull(target, "target must not be null");
             Objects.requireNonNull(newSnapshot, "newSnapshot must not be null");
 
             ModuleDesiredStateSnapshot current = storage.get(target);
-            long currentGen = current == null ? 0L : current.configGeneration();
+            long currentRevision = current == null ? 0L : current.configurationRevision();
 
-            if (currentGen != expectedConfigGeneration) {
+            if (currentRevision != expectedConfigurationRevision) {
                 return false;
             }
 
@@ -91,12 +91,12 @@ public final class InMemoryDesiredStateSnapshotProvider implements IModuleDesire
     @Override
     public CompletionStage<Boolean> casSnapshotAsync(
             RuntimeTarget target,
-            long expectedConfigGeneration,
+            long expectedConfigurationRevision,
             ModuleDesiredStateSnapshot newSnapshot
     ) {
         Objects.requireNonNull(target, "target must not be null");
         Objects.requireNonNull(newSnapshot, "newSnapshot must not be null");
-        boolean result = store.cas(target, expectedConfigGeneration, newSnapshot);
+        boolean result = store.cas(target, expectedConfigurationRevision, newSnapshot);
         return CompletableFuture.completedFuture(result);
     }
 

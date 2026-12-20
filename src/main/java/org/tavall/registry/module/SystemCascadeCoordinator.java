@@ -74,8 +74,8 @@ final class SystemCascadeCoordinator {
                         "system-cascade",
                         child.descriptor().id(),
                         ModuleLifecycleOperation.DISABLE,
-                        child.configGeneration(),
-                        child.lifecycleGeneration()
+                        child.configurationRevision(),
+                        child.reloadEpoch()
                 );
                 return disableInvoker.apply(childReq).thenAccept(results::add);
             });
@@ -114,8 +114,8 @@ final class SystemCascadeCoordinator {
                             "system-cascade",
                             child.descriptor().id(),
                             ModuleLifecycleOperation.ENABLE,
-                            child.configGeneration(),
-                            child.lifecycleGeneration()
+                            child.configurationRevision(),
+                            child.reloadEpoch()
                     );
                     return enableInvoker.apply(childReq).thenAccept(results::add);
                 }
@@ -169,8 +169,8 @@ final class SystemCascadeCoordinator {
                         "desired-state-reconcile",
                         root.descriptor().id(),
                         ModuleLifecycleOperation.ENABLE,
-                        root.configGeneration(),
-                        root.lifecycleGeneration()
+                        root.configurationRevision(),
+                        root.reloadEpoch()
                 );
                 return enableInvoker.apply(rootReq).thenAccept(results::add);
             });
@@ -211,8 +211,8 @@ final class SystemCascadeCoordinator {
                         RESIDUAL_RESTORE_ACTOR,
                         entry.descriptor().id(),
                         ModuleLifecycleOperation.LOAD,
-                        entry.configGeneration(),
-                        entry.lifecycleGeneration()
+                        entry.configurationRevision(),
+                        entry.reloadEpoch()
                 );
                 return loadInvoker.apply(loadReq).thenCompose(loaded -> {
                     results.add(loaded);
@@ -225,8 +225,8 @@ final class SystemCascadeCoordinator {
                             RESIDUAL_RESTORE_ACTOR,
                             entry.descriptor().id(),
                             ModuleLifecycleOperation.DISABLE,
-                            entry.configGeneration(),
-                            entry.lifecycleGeneration()
+                            entry.configurationRevision(),
+                            entry.reloadEpoch()
                     );
                     return disableInvoker.apply(disableReq).thenAccept(results::add);
                 });

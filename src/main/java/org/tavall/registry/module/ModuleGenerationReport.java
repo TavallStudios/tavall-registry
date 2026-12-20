@@ -12,24 +12,25 @@ import java.util.Optional;
  * class or changes a state.
  *
  * @param moduleId            module identity
- * @param generation          running lifecycle generation, or 0 when nothing is loaded
- * @param startedAt           when that generation took over; empty when nothing is loaded
+ * @param reloadEpoch         running reload epoch, or 0 when nothing is loaded
+ *                              (subordinate reload fence; never an artifact or release identity)
+ * @param startedAt           when that reload epoch took over; empty when nothing is loaded
  * @param artifact            artifact it runs from; empty for a module compiled into its runtime
  * @param instances           live scoped instances
- * @param resources           closeable resources the generation holds
+ * @param resources           closeable resources the reload epoch holds
  * @param health              current health
- * @param retiringGenerations replaced generations that still finish their work
- * @param retirementFailure   the last failure while an old generation closed; empty when cleanup is clean
+ * @param retiringReloadEpochs replaced reload epochs that still finish their work
+ * @param retirementFailure   the last failure while an old reload epoch closed; empty when cleanup is clean
  */
 public record ModuleGenerationReport(
         ModuleId moduleId,
-        long generation,
+        long reloadEpoch,
         Optional<Instant> startedAt,
         Optional<ModuleArtifact> artifact,
         List<ModuleInstanceCount> instances,
         int resources,
         ModuleHealth health,
-        List<Long> retiringGenerations,
+        List<Long> retiringReloadEpochs,
         Optional<ModuleFailure> retirementFailure
 ) {
     public ModuleGenerationReport {
@@ -39,6 +40,22 @@ public record ModuleGenerationReport(
         Objects.requireNonNull(health, "health");
         Objects.requireNonNull(retirementFailure, "retirementFailure");
         instances = List.copyOf(instances);
-        retiringGenerations = List.copyOf(retiringGenerations);
+        retiringReloadEpochs = List.copyOf(retiringReloadEpochs);
+    }
+
+    /**
+     * @deprecated use {@link #reloadEpoch()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public long generation() {
+        return reloadEpoch;
+    }
+
+    /**
+     * @deprecated use {@link #retiringReloadEpochs()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public List<Long> retiringGenerations() {
+        return retiringReloadEpochs;
     }
 }

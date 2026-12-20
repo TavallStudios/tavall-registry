@@ -13,10 +13,10 @@ import java.util.UUID;
  * <ul>
  *   <li>Blank or absent actor identity is strictly rejected.</li>
  *   <li>Public mutations require matching {@code runtimeEpochId} to prevent stale pre-restart commands from executing on a new controller boot.</li>
- *   <li>Public mutations require explicit positive {@code expectedConfigGeneration} and non-negative {@code expectedLifecycleGeneration} fences.</li>
+ *   <li>Public mutations require explicit positive {@code expectedConfigurationRevision} and non-negative {@code expectedReloadEpoch} fences.</li>
  *   <li>Internal bootstrap requests are unforgeable and require package-private {@link BootstrapToken}.</li>
  *   <li>The {@code force} flag never bypasses authorization, real required dependencies, or residual payment obligations.</li>
- *   <li>The {@code correlationId} deterministically binds the complete caller, runtime epoch, target, operation, and generation payload for replay deduplication.</li>
+ *   <li>The {@code correlationId} deterministically binds the complete caller, runtime epoch, target, operation, and reload-epoch / configuration-revision payload for replay deduplication.</li>
  * </ul>
  */
 public final class ModuleLifecycleRequest {
@@ -25,8 +25,8 @@ public final class ModuleLifecycleRequest {
     private final String actor;
     private final ModuleId moduleId;
     private final ModuleLifecycleOperation operation;
-    private final long expectedConfigGeneration;
-    private final long expectedLifecycleGeneration;
+    private final long expectedConfigurationRevision;
+    private final long expectedReloadEpoch;
     private final boolean force;
     private final String correlationId;
     private final boolean isBootstrap;
@@ -36,8 +36,8 @@ public final class ModuleLifecycleRequest {
             String actor,
             ModuleId moduleId,
             ModuleLifecycleOperation operation,
-            long expectedConfigGeneration,
-            long expectedLifecycleGeneration,
+            long expectedConfigurationRevision,
+            long expectedReloadEpoch,
             boolean force,
             String correlationId,
             boolean isBootstrap
@@ -52,19 +52,19 @@ public final class ModuleLifecycleRequest {
         this.moduleId = Objects.requireNonNull(moduleId, "moduleId must not be null");
         this.operation = Objects.requireNonNull(operation, "operation must not be null");
 
-        if (expectedConfigGeneration < 0L) {
-            throw new IllegalArgumentException("expectedConfigGeneration must not be negative: " + expectedConfigGeneration);
+        if (expectedConfigurationRevision < 0L) {
+            throw new IllegalArgumentException("expectedConfigurationRevision must not be negative: " + expectedConfigurationRevision);
         }
-        if (expectedLifecycleGeneration < 0L) {
-            throw new IllegalArgumentException("expectedLifecycleGeneration must not be negative: " + expectedLifecycleGeneration);
+        if (expectedReloadEpoch < 0L) {
+            throw new IllegalArgumentException("expectedReloadEpoch must not be negative: " + expectedReloadEpoch);
         }
-        this.expectedConfigGeneration = expectedConfigGeneration;
-        this.expectedLifecycleGeneration = expectedLifecycleGeneration;
+        this.expectedConfigurationRevision = expectedConfigurationRevision;
+        this.expectedReloadEpoch = expectedReloadEpoch;
         this.force = force;
         this.isBootstrap = isBootstrap;
 
         if (correlationId == null || correlationId.isBlank()) {
-            this.correlationId = bindCorrelationToken(runtimeEpochId, trimmedActor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, force, null);
+            this.correlationId = bindCorrelationToken(runtimeEpochId, trimmedActor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, force, null);
         } else {
             this.correlationId = correlationId;
         }
@@ -86,12 +86,28 @@ public final class ModuleLifecycleRequest {
         return operation;
     }
 
-    public long expectedConfigGeneration() {
-        return expectedConfigGeneration;
+    public long expectedConfigurationRevision() {
+        return expectedConfigurationRevision;
     }
 
+    /**
+     * @deprecated use {@link #expectedConfigurationRevision()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public long expectedConfigGeneration() {
+        return expectedConfigurationRevision();
+    }
+
+    public long expectedReloadEpoch() {
+        return expectedReloadEpoch;
+    }
+
+    /**
+     * @deprecated use {@link #expectedReloadEpoch()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
     public long expectedLifecycleGeneration() {
-        return expectedLifecycleGeneration;
+        return expectedReloadEpoch();
     }
 
     public boolean force() {
@@ -107,21 +123,21 @@ public final class ModuleLifecycleRequest {
     }
 
     /**
-     * Public factory creating a fenced mutation request with explicit configuration and lifecycle generation fences.
+     * Public factory creating a fenced mutation request with explicit configuration revision and reload epoch fences.
      */
     public static ModuleLifecycleRequest request(
             UUID runtimeEpochId,
             String actor,
             ModuleId moduleId,
             ModuleLifecycleOperation operation,
-            long expectedConfigGeneration,
-            long expectedLifecycleGeneration
+            long expectedConfigurationRevision,
+            long expectedReloadEpoch
     ) {
-        if (expectedConfigGeneration <= 0L) {
-            throw new IllegalArgumentException("Public mutation requests must provide a positive expectedConfigGeneration fence");
+        if (expectedConfigurationRevision <= 0L) {
+            throw new IllegalArgumentException("Public mutation requests must provide a positive expectedConfigurationRevision fence");
         }
-        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, false, null);
-        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, false, correlation, false);
+        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, false, null);
+        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, false, correlation, false);
     }
 
     /**
@@ -132,54 +148,54 @@ public final class ModuleLifecycleRequest {
             String actor,
             ModuleId moduleId,
             ModuleLifecycleOperation operation,
-            long expectedConfigGeneration,
-            long expectedLifecycleGeneration,
+            long expectedConfigurationRevision,
+            long expectedReloadEpoch,
             String clientCorrelationToken
     ) {
-        if (expectedConfigGeneration <= 0L) {
-            throw new IllegalArgumentException("Public mutation requests must provide a positive expectedConfigGeneration fence");
+        if (expectedConfigurationRevision <= 0L) {
+            throw new IllegalArgumentException("Public mutation requests must provide a positive expectedConfigurationRevision fence");
         }
-        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, false, clientCorrelationToken);
-        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, false, correlation, false);
+        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, false, clientCorrelationToken);
+        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, false, correlation, false);
     }
 
     /**
-     * Public factory creating a forced mutation request with explicit generation fences.
+     * Public factory creating a forced mutation request with explicit reload epoch and configuration revision fences.
      */
     public static ModuleLifecycleRequest forced(
             UUID runtimeEpochId,
             String actor,
             ModuleId moduleId,
             ModuleLifecycleOperation operation,
-            long expectedConfigGeneration,
-            long expectedLifecycleGeneration,
+            long expectedConfigurationRevision,
+            long expectedReloadEpoch,
             boolean force
     ) {
-        if (expectedConfigGeneration <= 0L) {
-            throw new IllegalArgumentException("Public forced mutation requests must provide a positive expectedConfigGeneration fence");
+        if (expectedConfigurationRevision <= 0L) {
+            throw new IllegalArgumentException("Public forced mutation requests must provide a positive expectedConfigurationRevision fence");
         }
-        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, force, null);
-        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, force, correlation, false);
+        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, force, null);
+        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, force, correlation, false);
     }
 
     /**
-     * Public factory creating a forced mutation request with explicit generation fences and client correlation token.
+     * Public factory creating a forced mutation request with explicit reload epoch and configuration revision fences and client correlation token.
      */
     public static ModuleLifecycleRequest forced(
             UUID runtimeEpochId,
             String actor,
             ModuleId moduleId,
             ModuleLifecycleOperation operation,
-            long expectedConfigGeneration,
-            long expectedLifecycleGeneration,
+            long expectedConfigurationRevision,
+            long expectedReloadEpoch,
             boolean force,
             String clientCorrelationToken
     ) {
-        if (expectedConfigGeneration <= 0L) {
-            throw new IllegalArgumentException("Public forced mutation requests must provide a positive expectedConfigGeneration fence");
+        if (expectedConfigurationRevision <= 0L) {
+            throw new IllegalArgumentException("Public forced mutation requests must provide a positive expectedConfigurationRevision fence");
         }
-        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, force, clientCorrelationToken);
-        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, force, correlation, false);
+        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, force, clientCorrelationToken);
+        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, force, correlation, false);
     }
 
     /**
@@ -209,15 +225,15 @@ public final class ModuleLifecycleRequest {
             String actor,
             ModuleId moduleId,
             ModuleLifecycleOperation operation,
-            long configGen,
-            long lifecycleGen
+            long configurationRevision,
+            long reloadEpoch
     ) {
         Objects.requireNonNull(token, "token must not be null");
         if (!token.matches(runtimeEpochId)) {
             throw new SecurityException("BootstrapToken scope does not match runtimeEpochId");
         }
-        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, configGen, lifecycleGen, false, "cascade-" + UUID.randomUUID());
-        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, configGen, lifecycleGen, false, correlation, true);
+        String correlation = bindCorrelationToken(runtimeEpochId, actor, moduleId, operation, configurationRevision, reloadEpoch, false, "cascade-" + UUID.randomUUID());
+        return new ModuleLifecycleRequest(runtimeEpochId, actor, moduleId, operation, configurationRevision, reloadEpoch, false, correlation, true);
     }
 
     private static String bindCorrelationToken(
@@ -225,13 +241,13 @@ public final class ModuleLifecycleRequest {
             String actor,
             ModuleId moduleId,
             ModuleLifecycleOperation operation,
-            long expectedConfigGen,
-            long expectedLifecycleGen,
+            long expectedConfigurationRevision,
+            long expectedReloadEpoch,
             boolean force,
             String clientToken
     ) {
         String base = runtimeEpochId + ":" + actor.trim() + ":" + moduleId.value() + ":" + operation.name()
-                + ":cfg" + expectedConfigGen + ":gen" + expectedLifecycleGen + ":force" + force;
+                + ":cfg" + expectedConfigurationRevision + ":gen" + expectedReloadEpoch + ":force" + force;
         return clientToken != null && !clientToken.isBlank() ? base + ":" + clientToken.trim() : base;
     }
 
@@ -240,8 +256,8 @@ public final class ModuleLifecycleRequest {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         ModuleLifecycleRequest that = (ModuleLifecycleRequest) o;
-        return expectedConfigGeneration == that.expectedConfigGeneration
-                && expectedLifecycleGeneration == that.expectedLifecycleGeneration
+        return expectedConfigurationRevision == that.expectedConfigurationRevision
+                && expectedReloadEpoch == that.expectedReloadEpoch
                 && force == that.force
                 && isBootstrap == that.isBootstrap
                 && Objects.equals(runtimeEpochId, that.runtimeEpochId)
@@ -253,7 +269,7 @@ public final class ModuleLifecycleRequest {
 
     @Override
     public int hashCode() {
-        return Objects.hash(runtimeEpochId, actor, moduleId, operation, expectedConfigGeneration, expectedLifecycleGeneration, force, correlationId, isBootstrap);
+        return Objects.hash(runtimeEpochId, actor, moduleId, operation, expectedConfigurationRevision, expectedReloadEpoch, force, correlationId, isBootstrap);
     }
 
     @Override
@@ -263,8 +279,8 @@ public final class ModuleLifecycleRequest {
                 ", actor='" + actor + '\'' +
                 ", moduleId=" + moduleId +
                 ", operation=" + operation +
-                ", expectedConfigGeneration=" + expectedConfigGeneration +
-                ", expectedLifecycleGeneration=" + expectedLifecycleGeneration +
+                ", expectedConfigurationRevision=" + expectedConfigurationRevision +
+                ", expectedReloadEpoch=" + expectedReloadEpoch +
                 ", force=" + force +
                 ", correlationId='" + correlationId + '\'' +
                 ", isBootstrap=" + isBootstrap +

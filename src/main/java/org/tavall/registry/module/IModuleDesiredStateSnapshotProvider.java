@@ -12,7 +12,7 @@ import java.util.concurrent.CompletionStage;
  * <p>
  * <b>Invariants:</b>
  * <ul>
- *   <li>Mutations must be persisted via compare-and-set (CAS) against expected configuration generation.</li>
+ *   <li>Mutations must be persisted via compare-and-set (CAS) against the expected configuration revision fence.</li>
  *   <li>Store I/O must execute asynchronously off the host/Paper thread.</li>
  *   <li>Implementations must state via {@link #isProductionPersistent()} whether they provide genuine durable persistence.</li>
  * </ul>
@@ -33,13 +33,15 @@ public interface IModuleDesiredStateSnapshotProvider {
      * Guarantees that concurrent configuration updates cannot clobber intermediate desired states.
      *
      * @param target                   the runtime target; must not be null
-     * @param expectedConfigGeneration expected current config generation (0 if creating initial snapshot)
-     * @param newSnapshot              the new snapshot to commit; must not be null
-     * @return completion stage returning true if successfully updated; false on generation conflict
+     * @param expectedConfigurationRevision expected current configuration revision fence
+     *                                      (0 if creating initial snapshot); subordinate CAS fence,
+     *                                      never an artifact or release identity
+     * @param newSnapshot                     the new snapshot to commit; must not be null
+     * @return completion stage returning true if successfully updated; false on configuration revision conflict
      */
     CompletionStage<Boolean> casSnapshotAsync(
             RuntimeTarget target,
-            long expectedConfigGeneration,
+            long expectedConfigurationRevision,
             ModuleDesiredStateSnapshot newSnapshot
     );
 
@@ -54,7 +56,7 @@ public interface IModuleDesiredStateSnapshotProvider {
      * Synchronous convenience save for test double inspection. Must NOT be invoked on host thread in production.
      */
     default void saveSnapshot(RuntimeTarget target, ModuleDesiredStateSnapshot snapshot) {
-        casSnapshotAsync(target, snapshot.configGeneration() - 1, snapshot).toCompletableFuture().join();
+        casSnapshotAsync(target, snapshot.configurationRevision() - 1, snapshot).toCompletableFuture().join();
     }
 
     /**

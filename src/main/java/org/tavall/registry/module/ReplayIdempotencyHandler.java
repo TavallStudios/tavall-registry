@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * <b>Architectural Role:</b> Ensures that:
  * <ul>
- *   <li>Identical repeated requests (e.g. duplicate RELOAD or ENABLE) return cached results with {@code changed=false} and create ZERO extra generations.</li>
+ *   <li>Identical repeated requests (e.g. duplicate RELOAD or ENABLE) return cached results with {@code changed=false} and create ZERO extra reload epochs.</li>
  *   <li>Concurrent conflicting operations targeting the same module reject before side effects.</li>
  * </ul>
  * <p>
@@ -43,8 +43,8 @@ final class ReplayIdempotencyHandler {
                     cached.previousState(),
                     cached.currentState(),
                     cached.desiredState(),
-                    cached.lifecycleGeneration(),
-                    cached.configGeneration(),
+                    cached.reloadEpoch(),
+                    cached.configurationRevision(),
                     false
             );
         }
@@ -53,16 +53,16 @@ final class ReplayIdempotencyHandler {
         if (inFlightModules.containsKey(request.moduleId())) {
             ModuleLifecycleState state = entry == null ? ModuleLifecycleState.DISCOVERED : entry.state();
             ModuleDesiredState desired = entry == null ? ModuleDesiredState.DISABLED : entry.desiredState();
-            long gen = entry == null ? 0L : entry.lifecycleGeneration();
-            long cfg = entry == null ? 0L : entry.configGeneration();
+            long epoch = entry == null ? 0L : entry.reloadEpoch();
+            long revision = entry == null ? 0L : entry.configurationRevision();
             return ModuleLifecycleResult.failure(
                     request.moduleId(),
                     request.operation(),
                     state,
                     state,
                     desired,
-                    gen,
-                    cfg,
+                    epoch,
+                    revision,
                     ModuleFailure.of("conflict_in_flight", "Another operation is currently in progress for module: " + request.moduleId())
             );
         }

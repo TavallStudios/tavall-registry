@@ -6,29 +6,44 @@ import org.tavall.registry.module.instance.IModuleInstances;
 import java.util.List;
 
 /**
- * Generation-scoped execution and dependency context provided to a module participant.
+ * Reload-epoch-scoped execution and dependency context provided to a module participant.
  * <p>
- * <b>Architectural Role:</b> Bridges the module generation to the canonical host {@link IDependencyMap}
- * without creating a second or per-feature DI container. Tracks generation-owned resources and enforces
+ * <b>Architectural Role:</b> Bridges the module reload epoch to the canonical host {@link IDependencyMap}
+ * without creating a second or per-feature DI container. Tracks epoch-owned resources and enforces
  * capability access policies (including residual obligations during quiesce/drain).
  * <p>
- * <b>Lifecycle &amp; Concurrency:</b> Thread-safe. When the generation is unloaded or replaced, this context
+ * <b>Lifecycle &amp; Concurrency:</b> Thread-safe. When the reload epoch is unloaded or replaced, this context
  * disposes all registered resources in LIFO order and removes its registered dependencies from the host DI map.
  */
 public interface IModuleContext extends AutoCloseable {
 
     /**
-     * Returns the module descriptor defining this module generation.
+     * Returns the module descriptor defining this module reload epoch.
      *
      * @return the descriptor; never null
      */
     ModuleDescriptor descriptor();
 
     /**
+     * Returns the monotonic reload epoch sequence number of this module instance.
+     * <p>
+     * The reload epoch is a subordinate reload fence only; it is never an artifact or
+     * release identity. The default implementation delegates to {@link #generation()}
+     * for Stage A compatibility with existing implementors.
+     *
+     * @return the reload epoch number (positive integer)
+     */
+    default long reloadEpoch() {
+        return generation();
+    }
+
+    /**
      * Returns the monotonic generation sequence number of this module instance.
      *
      * @return the generation number (positive integer)
+     * @deprecated use {@link #reloadEpoch()} instead; retained for Stage A compatibility
      */
+    @Deprecated
     long generation();
 
     /**

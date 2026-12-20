@@ -12,7 +12,8 @@ import java.util.function.Supplier;
  * Mutable state entry tracking one installed module inside {@link ModuleLifecycleRegistry}.
  * <p>
  * <b>Architectural Role:</b> Internal registry record encapsulating module descriptor, active participant,
- * observed lifecycle state, desired state, generation fences, health probe, and generation context.
+ * observed lifecycle state, desired state, reload-epoch and configuration-revision fences,
+ * health probe, and reload-epoch context.
  * <p>
  * <b>Lifecycle &amp; Concurrency:</b> Access and mutation are serialized on the host lifecycle boundary thread
  * owned by the registry.
@@ -24,22 +25,22 @@ public final class ModuleEntry {
     private IModuleLifecycleParticipant activeParticipant;
     private ModuleLifecycleState state = ModuleLifecycleState.DISCOVERED;
     private ModuleDesiredState desiredState = ModuleDesiredState.ENABLED;
-    private long lifecycleGeneration = 0L;
-    private long highestGeneration = 0L;
-    private long configGeneration = 1L;
+    private long reloadEpoch = 0L;
+    private long highestReloadEpoch = 0L;
+    private long configurationRevision = 1L;
     private Instant loadedAt;
     private Instant lastTransitionAt = Instant.now();
     private ModuleFailure lastFailure;
     private ScopedModuleContext context;
     private IModuleHealthCheck healthCheck;
-    private final Set<Long> retiringGenerations = new TreeSet<>();
+    private final Set<Long> retiringReloadEpochs = new TreeSet<>();
     private ModuleFailure retirementFailure;
 
     /**
      * Constructs a new {@link ModuleEntry} for the given descriptor and participant supplier.
      *
      * @param descriptor          the module descriptor; must not be null
-     * @param participantSupplier supplier creating new participant instances per generation; null if none
+     * @param participantSupplier supplier creating new participant instances per reload epoch; null if none
      * @param healthCheck         health assessment probe; null if none
      */
     public ModuleEntry(
@@ -93,47 +94,88 @@ public final class ModuleEntry {
         this.desiredState = Objects.requireNonNull(desiredState, "desiredState");
     }
 
-    public synchronized long lifecycleGeneration() {
-        return lifecycleGeneration;
-    }
-
-    public synchronized void setLifecycleGeneration(long lifecycleGeneration) {
-        this.lifecycleGeneration = lifecycleGeneration;
+    public synchronized long reloadEpoch() {
+        return reloadEpoch;
     }
 
     /**
-     * Reserves the next generation number. A number is never used twice, not even after a replacement failed.
-     *
-     * @return the reserved generation
+     * @deprecated use {@link #reloadEpoch()} instead; retained for Stage A compatibility
      */
-    synchronized long reserveGeneration() {
-        highestGeneration = Math.max(highestGeneration, lifecycleGeneration) + 1L;
-        return highestGeneration;
+    @Deprecated
+    public synchronized long lifecycleGeneration() {
+        return reloadEpoch();
     }
 
-    /** Makes a started replacement the running generation in one step. */
-    synchronized void replaceGeneration(IModuleLifecycleParticipant participant, ScopedModuleContext replacement) {
+    public synchronized void setReloadEpoch(long reloadEpoch) {
+        this.reloadEpoch = reloadEpoch;
+    }
+
+    /**
+     * @deprecated use {@link #setReloadEpoch(long)} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public synchronized void setLifecycleGeneration(long lifecycleGeneration) {
+        setReloadEpoch(lifecycleGeneration);
+    }
+
+    /**
+     * Reserves the next reload epoch number. A number is never used twice, not even after a replacement failed.
+     *
+     * @return the reserved reload epoch
+     */
+    synchronized long reserveReloadEpoch() {
+        highestReloadEpoch = Math.max(highestReloadEpoch, reloadEpoch) + 1L;
+        return highestReloadEpoch;
+    }
+
+    /**
+     * @deprecated use {@link #reserveReloadEpoch()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    synchronized long reserveGeneration() {
+        return reserveReloadEpoch();
+    }
+
+    /** Makes a started replacement the running reload epoch in one step. */
+    synchronized void replaceReloadEpoch(IModuleLifecycleParticipant participant, ScopedModuleContext replacement) {
         this.activeParticipant = Objects.requireNonNull(participant, "participant");
         this.context = Objects.requireNonNull(replacement, "replacement");
-        this.lifecycleGeneration = replacement.generation();
+        this.reloadEpoch = replacement.reloadEpoch();
         this.loadedAt = Instant.now();
         this.lastTransitionAt = this.loadedAt;
         this.lastFailure = null;
     }
 
-    synchronized void beginRetirement(long generation) {
-        retiringGenerations.add(generation);
+    /**
+     * @deprecated use {@link #replaceReloadEpoch(IModuleLifecycleParticipant, ScopedModuleContext)} instead;
+     *             retained for Stage A compatibility
+     */
+    @Deprecated
+    synchronized void replaceGeneration(IModuleLifecycleParticipant participant, ScopedModuleContext replacement) {
+        replaceReloadEpoch(participant, replacement);
     }
 
-    /** Records that a replaced generation closed, and the failure if it did not close cleanly. */
-    synchronized void finishRetirement(long generation, ModuleFailure failure) {
-        retiringGenerations.remove(generation);
+    synchronized void beginRetirement(long reloadEpoch) {
+        retiringReloadEpochs.add(reloadEpoch);
+    }
+
+    /** Records that a replaced reload epoch closed, and the failure if it did not close cleanly. */
+    synchronized void finishRetirement(long reloadEpoch, ModuleFailure failure) {
+        retiringReloadEpochs.remove(reloadEpoch);
         retirementFailure = failure;
     }
 
-    /** @return replaced generations that still finish their work, oldest first */
+    /** @return replaced reload epochs that still finish their work, oldest first */
+    synchronized List<Long> retiringReloadEpochs() {
+        return List.copyOf(retiringReloadEpochs);
+    }
+
+    /**
+     * @deprecated use {@link #retiringReloadEpochs()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
     synchronized List<Long> retiringGenerations() {
-        return List.copyOf(retiringGenerations);
+        return retiringReloadEpochs();
     }
 
     /** @return the failure of the last retirement, or null when it was clean */
@@ -141,12 +183,28 @@ public final class ModuleEntry {
         return retirementFailure;
     }
 
-    public synchronized long configGeneration() {
-        return configGeneration;
+    public synchronized long configurationRevision() {
+        return configurationRevision;
     }
 
+    /**
+     * @deprecated use {@link #configurationRevision()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public synchronized long configGeneration() {
+        return configurationRevision();
+    }
+
+    public synchronized void setConfigurationRevision(long configurationRevision) {
+        this.configurationRevision = configurationRevision;
+    }
+
+    /**
+     * @deprecated use {@link #setConfigurationRevision(long)} instead; retained for Stage A compatibility
+     */
+    @Deprecated
     public synchronized void setConfigGeneration(long configGeneration) {
-        this.configGeneration = configGeneration;
+        setConfigurationRevision(configGeneration);
     }
 
     public synchronized Instant loadedAt() {
@@ -186,12 +244,20 @@ public final class ModuleEntry {
     }
 
     /**
-     * Clears all generation-owned participant and context references.
+     * Clears all reload-epoch-owned participant and context references.
      */
-    public synchronized void clearGenerationReferences() {
+    public synchronized void clearReloadEpochReferences() {
         this.activeParticipant = null;
         this.context = null;
         this.loadedAt = null;
+    }
+
+    /**
+     * @deprecated use {@link #clearReloadEpochReferences()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public synchronized void clearGenerationReferences() {
+        clearReloadEpochReferences();
     }
 
     /**
@@ -209,13 +275,13 @@ public final class ModuleEntry {
         boolean loaded = context != null && !context.isClosed();
         return new ModuleGenerationReport(
                 descriptor.id(),
-                loaded ? context.generation() : 0L,
+                loaded ? context.reloadEpoch() : 0L,
                 loaded ? Optional.ofNullable(loadedAt) : Optional.empty(),
                 loaded && activeParticipant != null ? activeParticipant.artifact() : Optional.empty(),
                 loaded ? context.instances().counts() : List.of(),
                 loaded ? context.resourceCount() : 0,
                 assessHealth(),
-                retiringGenerations(),
+                retiringReloadEpochs(),
                 Optional.ofNullable(retirementFailure));
     }
 
