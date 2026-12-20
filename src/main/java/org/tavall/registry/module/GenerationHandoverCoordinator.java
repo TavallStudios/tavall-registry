@@ -9,12 +9,14 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Replaces a running module generation without an interval in which nobody serves
+ * Replaces a running module reload epoch without an interval in which nobody serves
  * ({@link ModuleReloadOrder#START_THEN_STOP}).
  * <p>
- * The replacement loads and starts beside the running generation. Once it started, it is activated and takes
- * over the running generation's bindings on the host boundary. Only then does the old generation quiesce,
- * drain and close. A replacement that fails at any point is closed, and the running generation never notices.
+ * The replacement loads and starts beside the running reload epoch. Once it started, it is activated and takes
+ * over the running reload epoch's bindings on the host boundary. Only then does the old reload epoch quiesce,
+ * drain and close. A replacement that fails at any point is closed, and the running reload epoch never notices.
+ * <p>
+ * The class name is retained in Stage A for compatibility; new code uses reload-epoch terminology.
  */
 final class GenerationHandoverCoordinator {
 
@@ -41,7 +43,7 @@ final class GenerationHandoverCoordinator {
                     ModuleFailure.of("reload_prepare_failed", "The module supplied no replacement")));
         }
         ScopedModuleContext replacementContext =
-                ScopedModuleContext.replacing(runningContext, entry.descriptor(), entry.reserveGeneration());
+                ScopedModuleContext.replacing(runningContext, entry.descriptor(), entry.reserveReloadEpoch());
 
         CompletableFuture<Optional<ModuleFailure>> outcome = new CompletableFuture<>();
         replacement.onLoadAsync(replacementContext)
@@ -64,7 +66,7 @@ final class GenerationHandoverCoordinator {
         return outcome;
     }
 
-    /** Closes generations that are still finishing, for a runtime that shuts down. Runs on the host boundary. */
+    /** Closes reload epochs that are still finishing, for a runtime that shuts down. Runs on the host boundary. */
     void closeRetiring() {
         hostBoundary.assertHostBoundary("closeRetiring");
         for (ScopedModuleContext context : retiring) {
@@ -96,13 +98,13 @@ final class GenerationHandoverCoordinator {
             running.onActivate(runningContext);
             return Optional.of(ModuleFailure.from("reload_takeover_failed", failure));
         }
-        entry.replaceGeneration(replacement, replacementContext);
+        entry.replaceReloadEpoch(replacement, replacementContext);
         return Optional.empty();
     }
 
     /**
-     * Lets a generation that no longer serves finish and close. Every step runs even when an earlier one
-     * failed, so a broken drain still releases the generation's resources.
+     * Lets a reload epoch that no longer serves finish and close. Every step runs even when an earlier one
+     * failed, so a broken drain still releases the reload epoch's resources.
      */
     private void retire(
             ModuleEntry entry,
@@ -110,7 +112,7 @@ final class GenerationHandoverCoordinator {
             ScopedModuleContext context,
             boolean started
     ) {
-        entry.beginRetirement(context.generation());
+        entry.beginRetirement(context.reloadEpoch());
         context.setQuiescing(true);
         retiring.add(context);
 
@@ -124,7 +126,7 @@ final class GenerationHandoverCoordinator {
                 .whenComplete((failure, unexpected) -> hostBoundary.marshalToHost(() -> {
                     Throwable broken = first(first(failure, unexpected), closeContext(context));
                     retiring.remove(context);
-                    entry.finishRetirement(context.generation(),
+                    entry.finishRetirement(context.reloadEpoch(),
                             broken == null ? null : ModuleFailure.from("generation_cleanup_failed", unwrap(broken)));
                 }, new CompletableFuture<Void>()));
     }

@@ -83,18 +83,18 @@ final class ModuleGenerationHandoverIntegrationTest {
         assertFalse(reload.isDone());
         assertEquals("first", serving);
         assertEquals(ModuleLifecycleState.ENABLED, docs().state());
-        assertEquals(1L, docs().lifecycleGeneration());
+        assertEquals(1L, docs().reloadEpoch());
         assertTrue(registry.isCapabilityAvailable(DOCS_PAGES), "the module never becomes unavailable");
-        long siblingGeneration = registry.findModule(TIMES).orElseThrow().lifecycleGeneration();
+        long siblingReloadEpoch = registry.findModule(TIMES).orElseThrow().reloadEpoch();
 
         second.start.complete(null);
 
         assertTrue(reload.join().succeeded());
         assertEquals("second", serving);
-        assertEquals(2L, docs().lifecycleGeneration());
+        assertEquals(2L, docs().reloadEpoch());
         assertEquals(List.of("second loads", "second starts", "second serves",
                 "first quiesces", "first drains", "first closes"), events);
-        assertEquals(siblingGeneration, registry.findModule(TIMES).orElseThrow().lifecycleGeneration(),
+        assertEquals(siblingReloadEpoch, registry.findModule(TIMES).orElseThrow().reloadEpoch(),
                 "reloading one module leaves its sibling alone");
     }
 
@@ -110,13 +110,13 @@ final class ModuleGenerationHandoverIntegrationTest {
         assertEquals("reload_start_failed", refused.failure().code());
         assertEquals("first", serving);
         assertEquals(ModuleLifecycleState.ENABLED, docs().state());
-        assertEquals(1L, docs().lifecycleGeneration());
+        assertEquals(1L, docs().reloadEpoch());
         assertEquals(List.of("broken loads", "broken starts", "broken closes"), events);
         assertEquals("reload_start_failed", docs().failure().orElseThrow().code());
 
         replacements.add(new Generation("third"));
         assertTrue(reload().toCompletableFuture().join().succeeded());
-        assertEquals(3L, docs().lifecycleGeneration(), "a failed replacement's number is never reused");
+        assertEquals(3L, docs().reloadEpoch(), "a failed replacement's number is never reused");
         assertTrue(docs().failure().isEmpty());
     }
 
@@ -267,7 +267,7 @@ final class ModuleGenerationHandoverIntegrationTest {
     private CompletionStage<ModuleLifecycleResult> reload() {
         ModuleSnapshot docs = docs();
         return registry.reloadAsync(ModuleLifecycleRequest.request(registry.runtimeEpochId(), "operator", DOCS,
-                ModuleLifecycleOperation.RELOAD, docs.configGeneration(), docs.lifecycleGeneration()));
+                ModuleLifecycleOperation.RELOAD, docs.configurationRevision(), docs.reloadEpoch()));
     }
 
     private ModuleSnapshot docs() {

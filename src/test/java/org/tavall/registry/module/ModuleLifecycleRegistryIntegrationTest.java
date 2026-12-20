@@ -8,6 +8,7 @@ import org.tavall.dependency.DependencyAccess;
 import org.tavall.dependency.GenerationOwnedDependencyAccess;
 import org.tavall.dependency.maps.DependencyMap;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -204,7 +205,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         registry.enable(boot(systemId, ModuleLifecycleOperation.ENABLE));
         ModuleLifecycleResult enableRes = registry.enable(boot(moduleId, ModuleLifecycleOperation.ENABLE));
         assertTrue(enableRes.succeeded());
-        assertEquals(1L, enableRes.lifecycleGeneration());
+        assertEquals(1L, enableRes.reloadEpoch());
 
         GenerationGreetingService initialService = activeServiceRef.get();
         assertNotNull(initialService);
@@ -214,7 +215,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         generationCounter.incrementAndGet();
         ModuleLifecycleResult reloadRes = registry.reload(req(moduleId, ModuleLifecycleOperation.RELOAD, 1L, 1L));
         assertTrue(reloadRes.succeeded());
-        assertEquals(2L, reloadRes.lifecycleGeneration());
+        assertEquals(2L, reloadRes.reloadEpoch());
 
         GenerationGreetingService reloadedService = activeServiceRef.get();
         assertNotNull(reloadedService);
@@ -373,7 +374,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         assertEquals(ModuleDesiredState.ENABLED, registry.findModule(creativeId).orElseThrow().desiredState());
 
         // 2. Parent system is disabled: cascades down to all children
-        long sysGen1 = registry.findModule(sysId).orElseThrow().configGeneration();
+        long sysGen1 = registry.findModule(sysId).orElseThrow().configurationRevision();
         registry.disable(req(sysId, ModuleLifecycleOperation.DISABLE, sysGen1, 1L));
         assertEquals(ModuleLifecycleState.DISABLED, registry.findModule(sysId).orElseThrow().state());
         assertEquals(ModuleLifecycleState.DISABLED, registry.findModule(creativeId).orElseThrow().state());
@@ -384,7 +385,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         assertEquals(ModuleDesiredState.DISABLED, registry.findModule(engagementId).orElseThrow().desiredState());
 
         // 3. Parent system is re-enabled: cascades re-enable
-        long sysGen2 = registry.findModule(sysId).orElseThrow().configGeneration();
+        long sysGen2 = registry.findModule(sysId).orElseThrow().configurationRevision();
         registry.enable(req(sysId, ModuleLifecycleOperation.ENABLE, sysGen2, 1L));
         assertEquals(ModuleLifecycleState.ENABLED, registry.findModule(sysId).orElseThrow().state());
 
@@ -880,7 +881,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         });
 
         registry.enable(boot(modId, ModuleLifecycleOperation.ENABLE));
-        assertEquals(1L, registry.findModule(modId).orElseThrow().lifecycleGeneration());
+        assertEquals(1L, registry.findModule(modId).orElseThrow().reloadEpoch());
 
         // First reload with explicit client correlation token
         String clientToken = "client-token-42";
@@ -890,7 +891,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         ModuleLifecycleResult reloadRes1 = registry.reload(reloadReq1);
         assertTrue(reloadRes1.succeeded());
         assertTrue(reloadRes1.changed());
-        assertEquals(2L, reloadRes1.lifecycleGeneration());
+        assertEquals(2L, reloadRes1.reloadEpoch());
 
         // Duplicate reload with exact same correlation token
         ModuleLifecycleRequest duplicateReload = ModuleLifecycleRequest.request(
@@ -901,7 +902,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         // Deduplication succeeds, returns changed=false, and DOES NOT release a 3rd generation!
         assertTrue(reloadRes2.succeeded());
         assertFalse(reloadRes2.changed());
-        assertEquals(2L, registry.findModule(modId).orElseThrow().lifecycleGeneration());
+        assertEquals(2L, registry.findModule(modId).orElseThrow().reloadEpoch());
     }
 
     // --------------------------------------------------------------------------------------------
@@ -959,7 +960,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
 
         // Desired state is restored automatically to DISABLED without manual createSnapshot or restore call!
         assertEquals(ModuleDesiredState.DISABLED, freshRegistry.findModule(modId).orElseThrow().desiredState());
-        assertEquals(5L, freshRegistry.findModule(modId).orElseThrow().configGeneration());
+        assertEquals(5L, freshRegistry.findModule(modId).orElseThrow().configurationRevision());
     }
 
     // --------------------------------------------------------------------------------------------
@@ -1023,7 +1024,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
 
         // INVARIANT: State and config generation remain completely unmutated!
         assertEquals(ModuleLifecycleState.ENABLED, rollbackRegistry.findModule(modId).orElseThrow().state());
-        assertEquals(1L, rollbackRegistry.findModule(modId).orElseThrow().configGeneration());
+        assertEquals(1L, rollbackRegistry.findModule(modId).orElseThrow().configurationRevision());
         rollbackRegistry.close();
     }
 
@@ -1046,7 +1047,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
             }
 
             @Override
-            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigGeneration, ModuleDesiredStateSnapshot newSnapshot) {
+            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigurationRevision, ModuleDesiredStateSnapshot newSnapshot) {
                 return CompletableFuture.completedFuture(true);
             }
 
@@ -1089,7 +1090,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         // Now registrations and queries succeed
         delayedRegistry.registerModule(desc, null);
         assertEquals(ModuleDesiredState.DISABLED, delayedRegistry.findModule(modId).orElseThrow().desiredState());
-        assertEquals(4L, delayedRegistry.findModule(modId).orElseThrow().configGeneration());
+        assertEquals(4L, delayedRegistry.findModule(modId).orElseThrow().configurationRevision());
 
         // Lifecycle mutation now executes and succeeds on the owner thread
         ModuleLifecycleResult loadResult = gateway.await(delayedRegistry.loadAsync(
@@ -1115,7 +1116,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
             }
 
             @Override
-            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigGeneration, ModuleDesiredStateSnapshot newSnapshot) {
+            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigurationRevision, ModuleDesiredStateSnapshot newSnapshot) {
                 return CompletableFuture.completedFuture(false); // CAS fails!
             }
 
@@ -1171,7 +1172,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
             }
 
             @Override
-            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigGeneration, ModuleDesiredStateSnapshot newSnapshot) {
+            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigurationRevision, ModuleDesiredStateSnapshot newSnapshot) {
                 return CompletableFuture.completedFuture(true);
             }
 
@@ -1223,7 +1224,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
             }
 
             @Override
-            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigGeneration, ModuleDesiredStateSnapshot newSnapshot) {
+            public CompletionStage<Boolean> casSnapshotAsync(RuntimeTarget target, long expectedConfigurationRevision, ModuleDesiredStateSnapshot newSnapshot) {
                 return CompletableFuture.completedFuture(true);
             }
 
@@ -1283,8 +1284,8 @@ final class ModuleLifecycleRegistryIntegrationTest {
         ModuleDesiredStateSnapshot snapB = ModuleDesiredStateSnapshot.now(TARGET, 20L, Map.of(modId, ModuleDesiredState.ENABLED));
         providerB.saveSnapshot(TARGET, snapB);
 
-        assertEquals(10L, providerA.loadSnapshotAsync(TARGET).toCompletableFuture().get().get().configGeneration());
-        assertEquals(20L, providerB.loadSnapshotAsync(TARGET).toCompletableFuture().get().get().configGeneration());
+        assertEquals(10L, providerA.loadSnapshotAsync(TARGET).toCompletableFuture().get().get().configurationRevision());
+        assertEquals(20L, providerB.loadSnapshotAsync(TARGET).toCompletableFuture().get().get().configurationRevision());
     }
 
     // --------------------------------------------------------------------------------------------
@@ -1316,7 +1317,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         );
         assertTrue(disableRes.succeeded());
         assertEquals(ModuleDesiredState.DISABLED, controller1.findModule(modId).orElseThrow().desiredState());
-        long finalGen = disableRes.configGeneration();
+        long finalGen = disableRes.configurationRevision();
 
         controller1.close();
 
@@ -1331,7 +1332,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
 
         // Desired state MUST be automatically DISABLED without manual save call!
         assertEquals(ModuleDesiredState.DISABLED, controller2.findModule(modId).orElseThrow().desiredState());
-        assertEquals(finalGen, controller2.findModule(modId).orElseThrow().configGeneration());
+        assertEquals(finalGen, controller2.findModule(modId).orElseThrow().configurationRevision());
 
         controller2.close();
     }
@@ -1363,7 +1364,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         assertTrue(res1 ^ res2, "Expected exactly one CAS to succeed and one to fail");
 
         // Stored snapshot is at generation 2
-        assertEquals(2L, sharedStore.load(TARGET).orElseThrow().configGeneration());
+        assertEquals(2L, sharedStore.load(TARGET).orElseThrow().configurationRevision());
     }
 
     // --------------------------------------------------------------------------------------------
@@ -1408,13 +1409,13 @@ final class ModuleLifecycleRegistryIntegrationTest {
         assertTrue(ex3.getCause().getMessage().contains("Snapshot store CAS failed during restore"));
 
         // State remains unmutated at initial generation
-        assertEquals(1L, registry.findModule(modId).orElseThrow().configGeneration());
+        assertEquals(1L, registry.findModule(modId).orElseThrow().configurationRevision());
 
         // 4. Valid CAS succeeds and updates state
         sharedSnapshotStore.save(TARGET, ModuleDesiredStateSnapshot.now(TARGET, 1L, Map.of()));
         registry.restoreFromSnapshotAsync(candidateSnap).toCompletableFuture().get(1, TimeUnit.SECONDS);
 
-        assertEquals(2L, registry.findModule(modId).orElseThrow().configGeneration());
+        assertEquals(2L, registry.findModule(modId).orElseThrow().configurationRevision());
         assertEquals(ModuleDesiredState.DISABLED, registry.findModule(modId).orElseThrow().desiredState());
     }
 
@@ -1515,7 +1516,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         assertTrue(registry.enable(req(present, ModuleLifecycleOperation.ENABLE, 3L, 0L)).succeeded());
 
         ModuleDesiredStateSnapshot stored = sharedSnapshotStore.load(TARGET).orElseThrow();
-        assertEquals(4L, stored.configGeneration());
+        assertEquals(4L, stored.configurationRevision());
         assertEquals(ModuleDesiredState.DISABLED, stored.desiredStates().get(absentFeature));
         assertEquals(ModuleDesiredState.ENABLED, stored.desiredStates().get(present));
     }
@@ -1564,14 +1565,14 @@ final class ModuleLifecycleRegistryIntegrationTest {
         List<ModuleLifecycleResult> firstBoot = registry.reconcileDesiredStatesAsync().toCompletableFuture().get(5, TimeUnit.SECONDS);
         assertTrue(firstBoot.stream().allMatch(ModuleLifecycleResult::succeeded));
         assertEquals(ModuleLifecycleState.ENABLED, registry.findModule(engagementId).orElseThrow().state());
-        assertEquals(1L, registry.createSnapshot().configGeneration(), "reconciliation must not mutate desired state");
+        assertEquals(1L, registry.createSnapshot().configurationRevision(), "reconciliation must not mutate desired state");
 
         ModuleSnapshot engagement = registry.findModule(engagementId).orElseThrow();
         assertTrue(registry.disable(req(engagementId, ModuleLifecycleOperation.DISABLE,
-                engagement.configGeneration(), engagement.lifecycleGeneration())).succeeded());
+                engagement.configurationRevision(), engagement.reloadEpoch())).succeeded());
         ModuleSnapshot standalone = registry.findModule(standaloneId).orElseThrow();
         assertTrue(registry.disable(req(standaloneId, ModuleLifecycleOperation.DISABLE,
-                standalone.configGeneration(), standalone.lifecycleGeneration())).succeeded());
+                standalone.configurationRevision(), standalone.reloadEpoch())).succeeded());
         registry.close();
 
         registry = createTestRegistry(Runnable::run);
@@ -1630,10 +1631,10 @@ final class ModuleLifecycleRegistryIntegrationTest {
         for (ModuleId id : List.of(stripeId, reportsId)) {
             ModuleSnapshot module = registry.findModule(id).orElseThrow();
             assertTrue(registry.disable(req(id, ModuleLifecycleOperation.DISABLE,
-                    module.configGeneration(), module.lifecycleGeneration())).succeeded());
+                    module.configurationRevision(), module.reloadEpoch())).succeeded());
         }
         assertTrue(registry.isCapabilityAvailable(webhookCap), "residual obligations hold while disabled");
-        long configGeneration = registry.createSnapshot().configGeneration();
+        long configurationRevision = registry.createSnapshot().configurationRevision();
         registry.close();
 
         registry = createTestRegistry(Runnable::run);
@@ -1652,7 +1653,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
                 "a disabled FEATURE without residual obligations is not loaded");
         assertEquals(0, reportsLoads.get());
         assertFalse(registry.isCapabilityAvailable(reportsCap));
-        assertEquals(configGeneration, registry.createSnapshot().configGeneration(), "restoring residual obligations must not mutate desired state");
+        assertEquals(configurationRevision, registry.createSnapshot().configurationRevision(), "restoring residual obligations must not mutate desired state");
 
         // A second reconciliation leaves the restored provider alone, and an operator can still enable it.
         List<ModuleLifecycleResult> again = registry.reconcileDesiredStatesAsync().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -1660,7 +1661,7 @@ final class ModuleLifecycleRegistryIntegrationTest {
         assertEquals(ModuleLifecycleState.DISABLED, registry.findModule(stripeId).orElseThrow().state());
         stripe = registry.findModule(stripeId).orElseThrow();
         assertTrue(registry.enable(req(stripeId, ModuleLifecycleOperation.ENABLE,
-                stripe.configGeneration(), stripe.lifecycleGeneration())).succeeded());
+                stripe.configurationRevision(), stripe.reloadEpoch())).succeeded());
         assertTrue(registry.isCapabilityAvailable(initiateCap));
     }
 
@@ -1767,11 +1768,11 @@ final class ModuleLifecycleRegistryIntegrationTest {
                     }
                 }
         );
-        long reloadCfg = registry.createSnapshot().configGeneration();
+        long reloadCfg = registry.createSnapshot().configurationRevision();
         assertTrue(registry.enable(req(reloadId, ModuleLifecycleOperation.ENABLE, reloadCfg, 0L)).succeeded());
         assertEquals(List.of("load", "start"), reloadPhases);
 
-        reloadCfg = registry.createSnapshot().configGeneration();
+        reloadCfg = registry.createSnapshot().configurationRevision();
         ModuleLifecycleResult reloadResult = registry.reload(req(reloadId, ModuleLifecycleOperation.RELOAD, reloadCfg, 1L));
         assertTrue(reloadResult.succeeded());
         assertEquals(List.of("load", "start", "load", "start"), reloadPhases);
@@ -1916,11 +1917,11 @@ final class ModuleLifecycleRegistryIntegrationTest {
         );
 
         // Enable all modules
-        long cfg1 = registry.createSnapshot().configGeneration();
+        long cfg1 = registry.createSnapshot().configurationRevision();
         assertTrue(registry.enable(req(baseDepId, ModuleLifecycleOperation.ENABLE, cfg1, 0L)).succeeded());
-        long cfg2 = registry.createSnapshot().configGeneration();
+        long cfg2 = registry.createSnapshot().configurationRevision();
         assertTrue(registry.enable(req(sysId, ModuleLifecycleOperation.ENABLE, cfg2, 0L)).succeeded());
-        long cfg3 = registry.createSnapshot().configGeneration();
+        long cfg3 = registry.createSnapshot().configurationRevision();
         assertTrue(registry.enable(req(consumerId, ModuleLifecycleOperation.ENABLE, cfg3, 0L)).succeeded());
 
         // Perform shutdown
@@ -1952,6 +1953,59 @@ final class ModuleLifecycleRegistryIntegrationTest {
         assertEquals(ModuleLifecycleState.UNLOADED, registry.findModule(child1Id).orElseThrow().state());
         assertEquals(ModuleLifecycleState.UNLOADED, registry.findModule(sysId).orElseThrow().state());
         assertEquals(ModuleLifecycleState.UNLOADED, registry.findModule(baseDepId).orElseThrow().state());
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void deprecatedGenerationAccessorsDelegateToReloadEpochAndConfigurationRevision() {
+        ModuleId id = ModuleId.of("compat-module");
+        ModuleDescriptor descriptor = ModuleDescriptor.builder(id, ModulePrimaryType.SYSTEM, TARGET).build();
+
+        ModuleSnapshot snapshot = new ModuleSnapshot(id, descriptor,
+                ModuleLifecycleState.DISCOVERED, ModuleDesiredState.ENABLED,
+                7L, 9L, ResidualObligationPolicy.none(), ModuleHealth.healthy("ok"), null);
+        assertEquals(7L, snapshot.reloadEpoch());
+        assertEquals(snapshot.reloadEpoch(), snapshot.lifecycleGeneration());
+        assertEquals(9L, snapshot.configurationRevision());
+        assertEquals(snapshot.configurationRevision(), snapshot.configGeneration());
+
+        ModuleDesiredStateSnapshot desired = new ModuleDesiredStateSnapshot(TARGET, 5L, Map.of(), Instant.now());
+        assertEquals(5L, desired.configurationRevision());
+        assertEquals(desired.configurationRevision(), desired.configGeneration());
+
+        ModuleLifecycleResult result = ModuleLifecycleResult.success(id, ModuleLifecycleOperation.ENABLE,
+                ModuleLifecycleState.DISCOVERED, ModuleLifecycleState.ENABLED, ModuleDesiredState.ENABLED,
+                3L, 4L, true);
+        assertEquals(3L, result.reloadEpoch());
+        assertEquals(result.reloadEpoch(), result.lifecycleGeneration());
+        assertEquals(4L, result.configurationRevision());
+        assertEquals(result.configurationRevision(), result.configGeneration());
+
+        ModuleLifecycleRequest request = ModuleLifecycleRequest.request(UUID.randomUUID(), "operator", id,
+                ModuleLifecycleOperation.ENABLE, 10L, 3L);
+        assertEquals(10L, request.expectedConfigurationRevision());
+        assertEquals(request.expectedConfigurationRevision(), request.expectedConfigGeneration());
+        assertEquals(3L, request.expectedReloadEpoch());
+        assertEquals(request.expectedReloadEpoch(), request.expectedLifecycleGeneration());
+
+        ModuleGenerationReport report = new ModuleGenerationReport(id, 2L, Optional.empty(), Optional.empty(),
+                List.of(), 0, ModuleHealth.healthy("ok"), List.of(1L), Optional.empty());
+        assertEquals(2L, report.reloadEpoch());
+        assertEquals(report.reloadEpoch(), report.generation());
+        assertEquals(List.of(1L), report.retiringReloadEpochs());
+        assertEquals(report.retiringReloadEpochs(), report.retiringGenerations());
+
+        ModuleEntry entry = new ModuleEntry(descriptor, null, null);
+        entry.setReloadEpoch(11L);
+        entry.setConfigurationRevision(12L);
+        assertEquals(11L, entry.reloadEpoch());
+        assertEquals(entry.reloadEpoch(), entry.lifecycleGeneration());
+        assertEquals(12L, entry.configurationRevision());
+        assertEquals(entry.configurationRevision(), entry.configGeneration());
+        entry.setLifecycleGeneration(13L);
+        assertEquals(13L, entry.reloadEpoch());
+        entry.setConfigGeneration(14L);
+        assertEquals(14L, entry.configurationRevision());
     }
 }
 

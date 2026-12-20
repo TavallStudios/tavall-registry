@@ -15,31 +15,31 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Generation-scoped execution and dependency context for a loaded module instance.
+ * Reload-epoch-scoped execution and dependency context for a loaded module instance.
  * <p>
- * <b>Architectural Role:</b> Bridges the module generation to the single canonical host {@link IDependencyMap}
- * without creating a second or per-feature DI container. Enforces strict generation metadata ownership
+ * <b>Architectural Role:</b> Bridges the module reload epoch to the single canonical host {@link IDependencyMap}
+ * without creating a second or per-feature DI container. Enforces strict reload-epoch metadata ownership
  * and host-serialized mutation (Paper-safe).
  * <p>
  * <b>Host Serialization (Paper-Safe):</b> All mutations (dependency registration, replacement, removal,
  * resource management, quiesce, and teardown) must execute on the owning host lifecycle boundary thread.
  * Bypassing host boundary checks is strictly rejected.
  * <p>
- * <b>Exact Generation Ownership:</b> Binds instances directly into the host map. Tracks exact bound instances
+ * <b>Exact Reload-Epoch Ownership:</b> Binds instances directly into the host map. Tracks exact bound instances
  * so that context closure or removal NEVER removes new replacements or unrelated module tokens. Retained handles
- * from this generation fail closed upon unload or replacement via {@link GenerationOwnedDependencyAccess}.
+ * from this reload epoch fail closed upon unload or replacement via {@link GenerationOwnedDependencyAccess}.
  */
 public final class ScopedModuleContext implements IModuleContext {
 
     private final ModuleDescriptor descriptor;
-    private final long generation;
+    private final long reloadEpoch;
     private final IDependencyMap dependencyMap;
     private final Runnable hostBoundaryAssertion;
 
-    // Exact instance tracking for generation ownership
+    // Exact instance tracking for reload-epoch ownership
     private final Map<Class<?>, Object> boundInstancesByToken = new LinkedHashMap<>();
     private final Deque<OwnedResource> resources = new ArrayDeque<>();
-    // Bindings that replace the running generation's only once this generation takes over
+    // Bindings that replace the running reload epoch's only once this reload epoch takes over
     private final Map<Class<?>, Object> stagedInstancesByToken = new ConcurrentHashMap<>();
     private final ModuleInstanceRegistry instances = new ModuleInstanceRegistry();
 
@@ -53,43 +53,43 @@ public final class ScopedModuleContext implements IModuleContext {
      * Constructs a new {@link ScopedModuleContext}.
      *
      * @param descriptor            module descriptor; must not be null
-     * @param generation            positive generation sequence number
+     * @param reloadEpoch           positive reload epoch sequence number
      * @param dependencyMap         host DI container; must not be null
      * @param hostBoundaryAssertion assertion asserting execution on host lifecycle thread; must not be null
      */
     public ScopedModuleContext(
             ModuleDescriptor descriptor,
-            long generation,
+            long reloadEpoch,
             IDependencyMap dependencyMap,
             Runnable hostBoundaryAssertion
     ) {
         this.descriptor = Objects.requireNonNull(descriptor, "descriptor");
-        if (generation <= 0L) {
-            throw new IllegalArgumentException("generation must be positive: " + generation);
+        if (reloadEpoch <= 0L) {
+            throw new IllegalArgumentException("reloadEpoch must be positive: " + reloadEpoch);
         }
-        this.generation = generation;
+        this.reloadEpoch = reloadEpoch;
         this.dependencyMap = Objects.requireNonNull(dependencyMap, "dependencyMap");
         this.hostBoundaryAssertion = Objects.requireNonNull(hostBoundaryAssertion, "hostBoundaryAssertion");
     }
 
     /**
-     * Creates the context of a generation that starts while {@code running} keeps serving. Where it registers a
-     * token the running generation holds, the binding is staged and changes hands in {@link #takeOver()}.
+     * Creates the context of a reload epoch that starts while {@code running} keeps serving. Where it registers a
+     * token the running reload epoch holds, the binding is staged and changes hands in {@link #takeOver()}.
      *
-     * @param running    context of the generation that keeps serving; must not be null
-     * @param descriptor descriptor of the new generation; must not be null
-     * @param generation positive generation sequence number
-     * @return the new generation's context
+     * @param running     context of the reload epoch that keeps serving; must not be null
+     * @param descriptor  descriptor of the new reload epoch; must not be null
+     * @param reloadEpoch positive reload epoch sequence number
+     * @return the new reload epoch's context
      */
-    static ScopedModuleContext replacing(ScopedModuleContext running, ModuleDescriptor descriptor, long generation) {
+    static ScopedModuleContext replacing(ScopedModuleContext running, ModuleDescriptor descriptor, long reloadEpoch) {
         ScopedModuleContext context = new ScopedModuleContext(
-                descriptor, generation, running.dependencyMap, running.hostBoundaryAssertion);
+                descriptor, reloadEpoch, running.dependencyMap, running.hostBoundaryAssertion);
         context.predecessor = running;
         return context;
     }
 
     /**
-     * Moves every staged binding from the replaced generation to this one. Either all bindings move or none do.
+     * Moves every staged binding from the replaced reload epoch to this one. Either all bindings move or none do.
      */
     void takeOver() {
         assertHostBoundary("takeOver");
@@ -120,7 +120,7 @@ public final class ScopedModuleContext implements IModuleContext {
         return dependencyMap.replaceInstance(type, () -> replacement);
     }
 
-    /** @return whether this generation registered exactly {@code instance} under {@code type} */
+    /** @return whether this reload epoch registered exactly {@code instance} under {@code type} */
     private boolean holds(Class<?> type, Object instance) {
         return boundInstancesByToken.get(type) == instance;
     }
@@ -142,8 +142,17 @@ public final class ScopedModuleContext implements IModuleContext {
     }
 
     @Override
+    public long reloadEpoch() {
+        return reloadEpoch;
+    }
+
+    /**
+     * @deprecated use {@link #reloadEpoch()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    @Override
     public long generation() {
-        return generation;
+        return reloadEpoch();
     }
 
     @Override

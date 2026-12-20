@@ -220,8 +220,8 @@ final class ModuleStateRegistry extends AbstractIndexedRegistry<ModuleId, Module
                 entry.descriptor(),
                 entry.state(),
                 entry.desiredState(),
-                entry.lifecycleGeneration(),
-                entry.configGeneration(),
+                entry.reloadEpoch(),
+                entry.configurationRevision(),
                 entry.activeParticipant() != null ? entry.activeParticipant().residualObligationPolicy() : ResidualObligationPolicy.none(),
                 entry.assessHealth(),
                 entry.lastFailure()

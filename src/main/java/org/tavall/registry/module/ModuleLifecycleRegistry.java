@@ -43,7 +43,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
     private final UUID runtimeEpochId;
     private final RuntimeTarget runtimeTarget;
     private final IDependencyMap dependencyMap;
-    private final AtomicLong runtimeConfigGeneration = new AtomicLong(1L);
+    private final AtomicLong runtimeConfigurationRevision = new AtomicLong(1L);
     private final Map<ModuleId, ModuleDesiredState> restoredDesiredStates = new ConcurrentHashMap<>();
     private final CompletableFuture<Void> restoreCompletion = new CompletableFuture<>();
 
@@ -198,7 +198,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         synchronized (hostBoundary.monitor()) {
             assertHostBoundary();
             ModuleEntry entry = new ModuleEntry(descriptor, participantSupplier, healthCheck);
-            entry.setConfigGeneration(runtimeConfigGeneration.get());
+            entry.setConfigurationRevision(runtimeConfigurationRevision.get());
             ModuleDesiredState restored = restoredDesiredStates.get(descriptor.id());
             if (restored != null) {
                 entry.setDesiredState(restored);
@@ -463,13 +463,13 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             return CompletableFuture.completedFuture(fail);
         }
 
-        // Increment lifecycle generation
-        long nextGen = entry.reserveGeneration();
-        entry.setLifecycleGeneration(nextGen);
+        // Increment reload epoch
+        long nextReloadEpoch = entry.reserveReloadEpoch();
+        entry.setReloadEpoch(nextReloadEpoch);
 
         ScopedModuleContext context = new ScopedModuleContext(
                 entry.descriptor(),
-                nextGen,
+                nextReloadEpoch,
                 dependencyMap,
                 this::assertHostBoundary
         );
@@ -565,12 +565,12 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             boolean isCascade = request.isBootstrap() && "system-cascade".equals(request.actor());
             boolean needsDesiredMutation = !isCascade && !request.isBootstrap() && (entry.desiredState() != ModuleDesiredState.ENABLED || entry.state() != ModuleLifecycleState.ENABLED);
 
-            long currentConfigGen = runtimeConfigGeneration.get();
-            long nextConfigGen = needsDesiredMutation ? currentConfigGen + 1L : currentConfigGen;
+            long currentConfigurationRevision = runtimeConfigurationRevision.get();
+            long nextConfigurationRevision = needsDesiredMutation ? currentConfigurationRevision + 1L : currentConfigurationRevision;
 
             CompletionStage<Boolean> casStage = needsDesiredMutation
-                    ? snapshotProvider.casSnapshotAsync(runtimeTarget, currentConfigGen,
-                            createSnapshotWithUpdatedDesiredState(entry.descriptor().id(), ModuleDesiredState.ENABLED, nextConfigGen))
+                    ? snapshotProvider.casSnapshotAsync(runtimeTarget, currentConfigurationRevision,
+                            createSnapshotWithUpdatedDesiredState(entry.descriptor().id(), ModuleDesiredState.ENABLED, nextConfigurationRevision))
                     : CompletableFuture.completedFuture(true);
 
             return casStage.thenCompose(casSuccess -> {
@@ -581,14 +581,14 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                     return CompletableFuture.completedFuture(fail);
                 }
 
-                // CAS succeeded: update in-memory desired state and publish config generation to ALL module views
+                // CAS succeeded: update in-memory desired state and publish configuration revision to ALL module views
                 CompletableFuture<ModuleLifecycleResult> resultFuture = new CompletableFuture<>();
                 hostBoundary.dispatchToHost(() -> {
                     if (needsDesiredMutation) {
-                        runtimeConfigGeneration.set(nextConfigGen);
+                        runtimeConfigurationRevision.set(nextConfigurationRevision);
                         entry.setDesiredState(ModuleDesiredState.ENABLED);
                         for (ModuleEntry e : stateRegistry.values()) {
-                            e.setConfigGeneration(nextConfigGen);
+                            e.setConfigurationRevision(nextConfigurationRevision);
                         }
                     }
 
@@ -700,12 +700,12 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             boolean isCascade = request.isBootstrap() && "system-cascade".equals(request.actor());
             boolean needsDesiredMutation = !isCascade && !request.isBootstrap() && (entry.desiredState() != ModuleDesiredState.DISABLED || (entry.state() != ModuleLifecycleState.DISABLED && entry.state() != ModuleLifecycleState.UNLOADED));
 
-            long currentConfigGen = runtimeConfigGeneration.get();
-            long nextConfigGen = needsDesiredMutation ? currentConfigGen + 1L : currentConfigGen;
+            long currentConfigurationRevision = runtimeConfigurationRevision.get();
+            long nextConfigurationRevision = needsDesiredMutation ? currentConfigurationRevision + 1L : currentConfigurationRevision;
 
             CompletionStage<Boolean> casStage = needsDesiredMutation
-                    ? snapshotProvider.casSnapshotAsync(runtimeTarget, currentConfigGen,
-                            createSnapshotWithUpdatedDesiredState(entry.descriptor().id(), ModuleDesiredState.DISABLED, nextConfigGen))
+                    ? snapshotProvider.casSnapshotAsync(runtimeTarget, currentConfigurationRevision,
+                            createSnapshotWithUpdatedDesiredState(entry.descriptor().id(), ModuleDesiredState.DISABLED, nextConfigurationRevision))
                     : CompletableFuture.completedFuture(true);
 
             return casStage.thenCompose(casSuccess -> {
@@ -719,10 +719,10 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                 CompletableFuture<ModuleLifecycleResult> resultFuture = new CompletableFuture<>();
                 hostBoundary.dispatchToHost(() -> {
                     if (needsDesiredMutation) {
-                        runtimeConfigGeneration.set(nextConfigGen);
+                        runtimeConfigurationRevision.set(nextConfigurationRevision);
                         entry.setDesiredState(ModuleDesiredState.DISABLED);
                         for (ModuleEntry e : stateRegistry.values()) {
-                            e.setConfigGeneration(nextConfigGen);
+                            e.setConfigurationRevision(nextConfigurationRevision);
                         }
                     }
 
@@ -798,7 +798,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         IModuleLifecycleParticipant oldParticipant = entry.activeParticipant();
         if (entry.state() == ModuleLifecycleState.ENABLED && oldParticipant != null
                 && oldParticipant.reloadOrder() == ModuleReloadOrder.START_THEN_STOP) {
-            return handOverGeneration(request, entry);
+            return handOverReloadEpoch(request, entry);
         }
 
         ModuleLifecycleState previousState = entry.state();
@@ -827,17 +827,17 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                 return;
             }
 
-            // Close old context safely (fails closed all DI handles from old generation)
+            // Close old context safely (fails closed all DI handles from old reload epoch)
             closeContextSafely(entry);
-            entry.clearGenerationReferences();
+            entry.clearReloadEpochReferences();
 
-            // Increment lifecycle generation
-            long nextGen = entry.reserveGeneration();
-            entry.setLifecycleGeneration(nextGen);
+            // Increment reload epoch
+            long nextReloadEpoch = entry.reserveReloadEpoch();
+            entry.setReloadEpoch(nextReloadEpoch);
 
             ScopedModuleContext newContext = new ScopedModuleContext(
                     entry.descriptor(),
-                    nextGen,
+                    nextReloadEpoch,
                     dependencyMap,
                     this::assertHostBoundary
             );
@@ -875,9 +875,9 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
 
     /**
      * Reloads a module that may never stop serving. The replacement's failure is reported on the module, but the
-     * running generation stays enabled and its generation number does not change.
+     * running reload epoch stays enabled and its reload epoch number does not change.
      */
-    private CompletionStage<ModuleLifecycleResult> handOverGeneration(ModuleLifecycleRequest request, ModuleEntry entry) {
+    private CompletionStage<ModuleLifecycleResult> handOverReloadEpoch(ModuleLifecycleRequest request, ModuleEntry entry) {
         return handoverCoordinator.handOver(entry).thenApply(refused -> {
             ModuleLifecycleResult result;
             if (refused.isEmpty()) {
@@ -891,7 +891,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         });
     }
 
-    /** Activates the entry's generation and returns what refused it, or null. */
+    /** Activates the entry's reload epoch and returns what refused it, or null. */
     private static Throwable activationFailure(ModuleEntry entry) {
         IModuleLifecycleParticipant participant = entry.activeParticipant();
         if (participant == null) {
@@ -943,9 +943,9 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             return closeAndUnload(request, entry, previousState);
         }
 
-        // An active module is quiesced and drained before its generation closes; unload never skips drain.
+        // An active module is quiesced and drained before its reload epoch closes; unload never skips drain.
         ModuleLifecycleRequest drain = ModuleLifecycleRequest.internalCascade(bootstrapToken, runtimeEpochId, "unload",
-                entry.descriptor().id(), ModuleLifecycleOperation.DISABLE, runtimeConfigGeneration.get(), entry.lifecycleGeneration());
+                entry.descriptor().id(), ModuleLifecycleOperation.DISABLE, runtimeConfigurationRevision.get(), entry.reloadEpoch());
         CompletableFuture<ModuleLifecycleResult> resultFuture = new CompletableFuture<>();
         doDisable(drain).whenComplete((drained, drainErr) -> hostBoundary.marshalToHost(() -> {
             if (drainErr != null || !drained.succeeded()) {
@@ -980,10 +980,10 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
 
         CompletableFuture<ModuleLifecycleResult> resultFuture = new CompletableFuture<>();
         closeStage.whenComplete((ignored, closeFailure) -> hostBoundary.marshalToHost(() -> {
-            // The generation's DI bindings and resources are released either way; a failed participant
+            // The reload epoch's DI bindings and resources are released either way; a failed participant
             // close is reported, never hidden behind a successful UNLOADED transition.
             closeContextSafely(entry);
-            entry.clearGenerationReferences();
+            entry.clearReloadEpochReferences();
             if (closeFailure == null) {
                 entry.transition(ModuleLifecycleState.UNLOADED);
                 ModuleLifecycleResult res = successResult(entry, request.operation(), previousState, true);
@@ -1038,7 +1038,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             // Validate compatibility before mutating ANY state
             return rollbackValidator.validateRollbackCompatibility(
                     runtimeTarget,
-                    runtimeConfigGeneration.get(),
+                    runtimeConfigurationRevision.get(),
                     candidate,
                     stateRegistry.descriptors()
             ).thenCompose(valResult -> {
@@ -1049,13 +1049,13 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                     return CompletableFuture.completedFuture(fail);
                 }
 
-                // Invariant: Config generation is NEVER lowered. Rollback advances config generation.
-                long currentGen = runtimeConfigGeneration.get();
-                long nextConfigGen = currentGen + 1L;
+                // Invariant: Configuration revision is NEVER lowered. Rollback advances the configuration revision.
+                long currentConfigurationRevision = runtimeConfigurationRevision.get();
+                long nextConfigurationRevision = currentConfigurationRevision + 1L;
                 ModuleDesiredState targetDesired = candidate.getDesiredState(entry.descriptor().id());
 
-                ModuleDesiredStateSnapshot newSnapshot = createSnapshotWithUpdatedDesiredState(entry.descriptor().id(), targetDesired, nextConfigGen);
-                return snapshotProvider.casSnapshotAsync(runtimeTarget, currentGen, newSnapshot).thenCompose(casSuccess -> {
+                ModuleDesiredStateSnapshot newSnapshot = createSnapshotWithUpdatedDesiredState(entry.descriptor().id(), targetDesired, nextConfigurationRevision);
+                return snapshotProvider.casSnapshotAsync(runtimeTarget, currentConfigurationRevision, newSnapshot).thenCompose(casSuccess -> {
                     if (!casSuccess) {
                         ModuleLifecycleResult fail = failureResult(entry, request.operation(),
                                 ModuleFailure.of("config_generation_conflict", "Concurrent snapshot modification detected"));
@@ -1066,10 +1066,10 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                     CompletableFuture<ModuleLifecycleResult> resultFuture = new CompletableFuture<>();
                     hostBoundary.dispatchToHost(() -> {
                         ModuleLifecycleState previousState = entry.state();
-                        runtimeConfigGeneration.set(nextConfigGen);
+                        runtimeConfigurationRevision.set(nextConfigurationRevision);
                         entry.setDesiredState(targetDesired);
                         for (ModuleEntry e : stateRegistry.values()) {
-                            e.setConfigGeneration(nextConfigGen);
+                            e.setConfigurationRevision(nextConfigurationRevision);
                         }
 
                         // Trigger the transition that realizes the restored desired state and report its outcome.
@@ -1077,7 +1077,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                                 ? ModuleLifecycleOperation.DISABLE
                                 : ModuleLifecycleOperation.ENABLE;
                         ModuleLifecycleRequest internal = ModuleLifecycleRequest.internalCascade(bootstrapToken, runtimeEpochId,
-                                "rollback", entry.descriptor().id(), transition, nextConfigGen, entry.lifecycleGeneration());
+                                "rollback", entry.descriptor().id(), transition, nextConfigurationRevision, entry.reloadEpoch());
                         CompletionStage<ModuleLifecycleResult> transitionStage = transition == ModuleLifecycleOperation.DISABLE
                                 ? doDisable(internal)
                                 : doEnable(internal);
@@ -1265,26 +1265,26 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                     "Snapshot runtime target mismatch: expected " + runtimeTarget + " but was " + snapshot.target()));
         }
 
-        long currentGen = runtimeConfigGeneration.get();
-        if (snapshot.configGeneration() < currentGen) {
+        long currentConfigurationRevision = runtimeConfigurationRevision.get();
+        if (snapshot.configurationRevision() < currentConfigurationRevision) {
             return CompletableFuture.failedFuture(new IllegalArgumentException(
-                    "Cannot restore snapshot with generation " + snapshot.configGeneration() + " lower than current: " + currentGen));
+                    "Cannot restore snapshot with configuration revision " + snapshot.configurationRevision() + " lower than current: " + currentConfigurationRevision));
         }
 
         // Must update store via atomic CAS before mutating local desired states
-        return snapshotProvider.casSnapshotAsync(runtimeTarget, currentGen, snapshot).thenCompose(ok -> {
+        return snapshotProvider.casSnapshotAsync(runtimeTarget, currentConfigurationRevision, snapshot).thenCompose(ok -> {
             if (!ok) {
                 return CompletableFuture.failedFuture(new IllegalStateException(
-                        "Snapshot store CAS failed during restore: expected config generation " + currentGen));
+                        "Snapshot store CAS failed during restore: expected configuration revision " + currentConfigurationRevision));
             }
             return hostBoundary.dispatchToHost(() -> {
-                runtimeConfigGeneration.set(snapshot.configGeneration());
+                runtimeConfigurationRevision.set(snapshot.configurationRevision());
                 restoredDesiredStates.putAll(snapshot.desiredStates());
                 for (Map.Entry<ModuleId, ModuleDesiredState> entry : snapshot.desiredStates().entrySet()) {
                     ModuleEntry moduleEntry = stateRegistry.get(entry.getKey());
                     if (moduleEntry != null) {
                         moduleEntry.setDesiredState(entry.getValue());
-                        moduleEntry.setConfigGeneration(snapshot.configGeneration());
+                        moduleEntry.setConfigurationRevision(snapshot.configurationRevision());
                     }
                 }
             });
@@ -1298,7 +1298,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         for (ModuleEntry entry : stateRegistry.values()) {
             desiredMap.put(entry.descriptor().id(), entry.desiredState());
         }
-        return ModuleDesiredStateSnapshot.now(runtimeTarget, runtimeConfigGeneration.get(), desiredMap);
+        return ModuleDesiredStateSnapshot.now(runtimeTarget, runtimeConfigurationRevision.get(), desiredMap);
     }
 
     @Override
@@ -1315,11 +1315,11 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                 if (entry.state().isActive() || entry.state().isLoaded()) {
                     return disableAsync(ModuleLifecycleRequest.internalCascade(
                             bootstrapToken, runtimeEpochId, "shutdown", entry.descriptor().id(),
-                            ModuleLifecycleOperation.DISABLE, entry.configGeneration(), entry.lifecycleGeneration()
+                            ModuleLifecycleOperation.DISABLE, entry.configurationRevision(), entry.reloadEpoch()
                     )).thenCompose(disRes -> {
                         return unloadAsync(ModuleLifecycleRequest.internalCascade(
                                 bootstrapToken, runtimeEpochId, "shutdown", entry.descriptor().id(),
-                                ModuleLifecycleOperation.UNLOAD, entry.configGeneration(), entry.lifecycleGeneration()
+                                ModuleLifecycleOperation.UNLOAD, entry.configurationRevision(), entry.reloadEpoch()
                         )).thenApply(unRes -> null);
                     });
                 }
@@ -1391,16 +1391,16 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         ModuleEntry entry = stateRegistry == null ? null : stateRegistry.get(request.moduleId());
         ModuleLifecycleState state = entry == null ? ModuleLifecycleState.DISCOVERED : entry.state();
         ModuleDesiredState desired = entry == null ? ModuleDesiredState.DISABLED : entry.desiredState();
-        long gen = entry == null ? 0L : entry.lifecycleGeneration();
-        long cfg = entry == null ? runtimeConfigGeneration.get() : entry.configGeneration();
+        long epoch = entry == null ? 0L : entry.reloadEpoch();
+        long revision = entry == null ? runtimeConfigurationRevision.get() : entry.configurationRevision();
         return ModuleLifecycleResult.failure(
                 request.moduleId(),
                 request.operation(),
                 state,
                 state,
                 desired,
-                gen,
-                cfg,
+                epoch,
+                revision,
                 ModuleFailure.from("initialization_failed", err)
         );
     }
@@ -1426,10 +1426,10 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                     return;
                 }
 
-                // 2. Validate configuration generation monotonicity (> 0)
-                if (snapshot.configGeneration() <= 0L) {
+                // 2. Validate configuration revision monotonicity (> 0)
+                if (snapshot.configurationRevision() <= 0L) {
                     restoreCompletion.completeExceptionally(new IllegalArgumentException(
-                            "Invalid snapshot configuration generation: " + snapshot.configGeneration() + "; must be positive"));
+                            "Invalid snapshot configuration revision: " + snapshot.configurationRevision() + "; must be positive"));
                     return;
                 }
 
@@ -1442,14 +1442,14 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                 // 4. Marshal publication through actual HostLifecycleBoundary
                 try {
                     hostBoundary.dispatchToHost(() -> {
-                        runtimeConfigGeneration.set(snapshot.configGeneration());
+                        runtimeConfigurationRevision.set(snapshot.configurationRevision());
                         restoredDesiredStates.putAll(snapshot.desiredStates());
                         for (ModuleEntry entry : stateRegistry.values()) {
                             ModuleDesiredState restoredState = snapshot.desiredStates().get(entry.descriptor().id());
                             if (restoredState != null) {
                                 entry.setDesiredState(restoredState);
                             }
-                            entry.setConfigGeneration(snapshot.configGeneration());
+                            entry.setConfigurationRevision(snapshot.configurationRevision());
                         }
                     }).whenComplete((ignored, publishErr) -> {
                         if (publishErr != null) {
@@ -1472,13 +1472,13 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                         }
                         if (Boolean.FALSE.equals(ok)) {
                             restoreCompletion.completeExceptionally(new IllegalStateException(
-                                    "Initial snapshot CAS failed for target " + runtimeTarget + ": expected gen 0"));
+                                    "Initial snapshot CAS failed for target " + runtimeTarget + ": expected configuration revision 0"));
                             return;
                         }
                         // Marshal publication through actual HostLifecycleBoundary
                         try {
                             hostBoundary.dispatchToHost(() -> {
-                                runtimeConfigGeneration.set(1L);
+                                runtimeConfigurationRevision.set(1L);
                             }).whenComplete((ignored, publishErr) -> {
                                 if (publishErr != null) {
                                     restoreCompletion.completeExceptionally(unwrap(publishErr));
@@ -1497,7 +1497,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
         });
     }
 
-    private ModuleDesiredStateSnapshot createSnapshotWithUpdatedDesiredState(ModuleId moduleId, ModuleDesiredState desiredState, long newConfigGen) {
+    private ModuleDesiredStateSnapshot createSnapshotWithUpdatedDesiredState(ModuleId moduleId, ModuleDesiredState desiredState, long newConfigurationRevision) {
         // Start from the restored authority so a module that is not registered in this runtime generation
         // (for example an independently disabled FEATURE not yet loaded) keeps its persisted desired state.
         Map<ModuleId, ModuleDesiredState> map = new LinkedHashMap<>(restoredDesiredStates);
@@ -1505,7 +1505,7 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             map.put(e.descriptor().id(), e.desiredState());
         }
         map.put(moduleId, desiredState);
-        return ModuleDesiredStateSnapshot.now(runtimeTarget, newConfigGen, map);
+        return ModuleDesiredStateSnapshot.now(runtimeTarget, newConfigurationRevision, map);
     }
 
     private CompletionStage<ModuleLifecycleResult> preFlightCheck(ModuleLifecycleRequest request) {
@@ -1529,16 +1529,16 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                 ModuleEntry entry = stateRegistry == null ? null : stateRegistry.get(request.moduleId());
                 ModuleLifecycleState state = entry == null ? ModuleLifecycleState.DISCOVERED : entry.state();
                 ModuleDesiredState desired = entry == null ? ModuleDesiredState.DISABLED : entry.desiredState();
-                long gen = entry == null ? 0L : entry.lifecycleGeneration();
-                long cfg = entry == null ? runtimeConfigGeneration.get() : entry.configGeneration();
+                long epoch = entry == null ? 0L : entry.reloadEpoch();
+                long revision = entry == null ? runtimeConfigurationRevision.get() : entry.configurationRevision();
                 return CompletableFuture.completedFuture(ModuleLifecycleResult.failure(
                         request.moduleId(),
                         request.operation(),
                         state,
                         state,
                         desired,
-                        gen,
-                        cfg,
+                        epoch,
+                        revision,
                         ModuleFailure.of("unauthorized", "Lifecycle request denied by authorizer for actor: " + request.actor())
                 ));
             }
@@ -1559,17 +1559,17 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             return null;
         }
 
-        if (request.expectedConfigGeneration() != runtimeConfigGeneration.get()) {
+        if (request.expectedConfigurationRevision() != runtimeConfigurationRevision.get()) {
             return ModuleFailure.of(
                     "stale_config_generation",
-                    "Expected config generation " + request.expectedConfigGeneration() + " does not match current: " + runtimeConfigGeneration.get()
+                    "Expected configuration revision " + request.expectedConfigurationRevision() + " does not match current: " + runtimeConfigurationRevision.get()
             );
         }
 
-        if (request.expectedLifecycleGeneration() != entry.lifecycleGeneration()) {
+        if (request.expectedReloadEpoch() != entry.reloadEpoch()) {
             return ModuleFailure.of(
                     "stale_lifecycle_generation",
-                    "Expected lifecycle generation " + request.expectedLifecycleGeneration() + " does not match current: " + entry.lifecycleGeneration()
+                    "Expected reload epoch " + request.expectedReloadEpoch() + " does not match current: " + entry.reloadEpoch()
             );
         }
         return null;
@@ -1586,16 +1586,16 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
             ModuleEntry entry = stateRegistry == null ? null : stateRegistry.get(request.moduleId());
             ModuleLifecycleState state = entry == null ? ModuleLifecycleState.DISCOVERED : entry.state();
             ModuleDesiredState desired = entry == null ? ModuleDesiredState.DISABLED : entry.desiredState();
-            long gen = entry == null ? 0L : entry.lifecycleGeneration();
-            long cfg = entry == null ? runtimeConfigGeneration.get() : entry.configGeneration();
+            long epoch = entry == null ? 0L : entry.reloadEpoch();
+            long revision = entry == null ? runtimeConfigurationRevision.get() : entry.configurationRevision();
             return ModuleLifecycleResult.failure(
                     request.moduleId(),
                     request.operation(),
                     state,
                     state,
                     desired,
-                    gen,
-                    cfg,
+                    epoch,
+                    revision,
                     ModuleFailure.of("sync_host_blocking_forbidden", "Synchronous blocking on host thread forbidden; operation is asynchronous")
             );
         }
@@ -1701,8 +1701,8 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                 previousState,
                 entry.state(),
                 entry.desiredState(),
-                entry.lifecycleGeneration(),
-                entry.configGeneration(),
+                entry.reloadEpoch(),
+                entry.configurationRevision(),
                 changed
         );
     }
@@ -1714,8 +1714,8 @@ public class ModuleLifecycleRegistry implements IModuleLifecycleRegistry {
                 entry.state(),
                 entry.state(),
                 entry.desiredState(),
-                entry.lifecycleGeneration(),
-                entry.configGeneration(),
+                entry.reloadEpoch(),
+                entry.configurationRevision(),
                 failure
         );
     }

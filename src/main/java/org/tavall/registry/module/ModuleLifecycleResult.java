@@ -13,8 +13,9 @@ import java.util.Objects;
  * @param previousState       observed state prior to the operation
  * @param currentState        observed state following the operation
  * @param desiredState        authoritative desired state following the operation
- * @param lifecycleGeneration generation sequence number of the module instance
- * @param configGeneration    configuration generation sequence number
+ * @param reloadEpoch           reload epoch sequence number of the module instance
+ *                              (subordinate reload fence; never an artifact or release identity)
+ * @param configurationRevision subordinate configuration CAS revision fence
  * @param changed             true if this request actually altered observed or desired state;
  *                            false if the operation was idempotent
  * @param failure             diagnostic failure details, or null if the operation succeeded
@@ -25,8 +26,8 @@ public record ModuleLifecycleResult(
         ModuleLifecycleState previousState,
         ModuleLifecycleState currentState,
         ModuleDesiredState desiredState,
-        long lifecycleGeneration,
-        long configGeneration,
+        long reloadEpoch,
+        long configurationRevision,
         boolean changed,
         ModuleFailure failure
 ) {
@@ -40,6 +41,22 @@ public record ModuleLifecycleResult(
         Objects.requireNonNull(previousState, "previousState must not be null");
         Objects.requireNonNull(currentState, "currentState must not be null");
         Objects.requireNonNull(desiredState, "desiredState must not be null");
+    }
+
+    /**
+     * @deprecated use {@link #reloadEpoch()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public long lifecycleGeneration() {
+        return reloadEpoch;
+    }
+
+    /**
+     * @deprecated use {@link #configurationRevision()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public long configGeneration() {
+        return configurationRevision;
     }
 
     /**
@@ -68,9 +85,9 @@ public record ModuleLifecycleResult(
      * @param previousState       prior state
      * @param currentState        current state
      * @param desiredState        desired state
-     * @param lifecycleGeneration active generation
-     * @param configGeneration    active config generation
-     * @param changed             whether state changed
+     * @param reloadEpoch           active reload epoch
+     * @param configurationRevision active configuration revision
+     * @param changed                 whether state changed
      * @return a successful {@link ModuleLifecycleResult}
      */
     public static ModuleLifecycleResult success(
@@ -79,8 +96,8 @@ public record ModuleLifecycleResult(
             ModuleLifecycleState previousState,
             ModuleLifecycleState currentState,
             ModuleDesiredState desiredState,
-            long lifecycleGeneration,
-            long configGeneration,
+            long reloadEpoch,
+            long configurationRevision,
             boolean changed
     ) {
         return new ModuleLifecycleResult(
@@ -89,8 +106,8 @@ public record ModuleLifecycleResult(
                 previousState,
                 currentState,
                 desiredState,
-                lifecycleGeneration,
-                configGeneration,
+                reloadEpoch,
+                configurationRevision,
                 changed,
                 null
         );
@@ -104,9 +121,9 @@ public record ModuleLifecycleResult(
      * @param previousState       prior state
      * @param currentState        current state
      * @param desiredState        desired state
-     * @param lifecycleGeneration active generation
-     * @param configGeneration    active config generation
-     * @param failure             failure cause
+     * @param reloadEpoch           active reload epoch
+     * @param configurationRevision active configuration revision
+     * @param failure                 failure cause
      * @return a failed {@link ModuleLifecycleResult}
      */
     public static ModuleLifecycleResult failure(
@@ -115,8 +132,8 @@ public record ModuleLifecycleResult(
             ModuleLifecycleState previousState,
             ModuleLifecycleState currentState,
             ModuleDesiredState desiredState,
-            long lifecycleGeneration,
-            long configGeneration,
+            long reloadEpoch,
+            long configurationRevision,
             ModuleFailure failure
     ) {
         return new ModuleLifecycleResult(
@@ -125,8 +142,8 @@ public record ModuleLifecycleResult(
                 previousState,
                 currentState,
                 desiredState,
-                lifecycleGeneration,
-                configGeneration,
+                reloadEpoch,
+                configurationRevision,
                 false,
                 Objects.requireNonNull(failure, "failure")
         );

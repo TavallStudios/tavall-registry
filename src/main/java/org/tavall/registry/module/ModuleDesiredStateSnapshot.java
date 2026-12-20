@@ -5,19 +5,19 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Immutable snapshot of module desired states and configuration generation for a runtime target.
+ * Immutable snapshot of module desired states and configuration revision for a runtime target.
  * <p>
  * <b>Architectural Role:</b> Durable state representation used by deployment profiles, CD pipelines,
  * and restart restoration. Ensures explicitly disabled modules do not accidentally re-enable upon restart.
  *
  * @param target           the designated runtime target
- * @param configGeneration configuration generation sequence number
+ * @param configurationRevision subordinate configuration CAS revision fence
  * @param desiredStates    immutable map of module IDs to their desired states
  * @param timestamp        creation timestamp of this snapshot
  */
 public record ModuleDesiredStateSnapshot(
         RuntimeTarget target,
-        long configGeneration,
+        long configurationRevision,
         Map<ModuleId, ModuleDesiredState> desiredStates,
         Instant timestamp
 ) {
@@ -28,8 +28,8 @@ public record ModuleDesiredStateSnapshot(
     public ModuleDesiredStateSnapshot {
         Objects.requireNonNull(target, "target must not be null");
         Objects.requireNonNull(timestamp, "timestamp must not be null");
-        if (configGeneration < 0L) {
-            throw new IllegalArgumentException("configGeneration must not be negative");
+        if (configurationRevision < 0L) {
+            throw new IllegalArgumentException("configurationRevision must not be negative");
         }
         desiredStates = desiredStates == null ? Map.of() : Map.copyOf(desiredStates);
     }
@@ -38,16 +38,24 @@ public record ModuleDesiredStateSnapshot(
      * Factory creating a snapshot at the current time.
      *
      * @param target           runtime target
-     * @param configGeneration configuration generation
-     * @param desiredStates    map of desired states
+     * @param configurationRevision subordinate configuration CAS revision fence
+     * @param desiredStates           map of desired states
      * @return a new {@link ModuleDesiredStateSnapshot}
      */
     public static ModuleDesiredStateSnapshot now(
             RuntimeTarget target,
-            long configGeneration,
+            long configurationRevision,
             Map<ModuleId, ModuleDesiredState> desiredStates
     ) {
-        return new ModuleDesiredStateSnapshot(target, configGeneration, desiredStates, Instant.now());
+        return new ModuleDesiredStateSnapshot(target, configurationRevision, desiredStates, Instant.now());
+    }
+
+    /**
+     * @deprecated use {@link #configurationRevision()} instead; retained for Stage A compatibility
+     */
+    @Deprecated
+    public long configGeneration() {
+        return configurationRevision;
     }
 
     /**

@@ -145,7 +145,7 @@ final class BrokenModuleCodeIntegrationTest {
     private ModuleLifecycleResult run(ModuleLifecycleOperation operation) throws Exception {
         ModuleSnapshot docs = docs();
         ModuleLifecycleRequest request = ModuleLifecycleRequest.request(registry.runtimeEpochId(), "operator", DOCS, operation,
-                docs.configGeneration(), docs.lifecycleGeneration());
+                docs.configurationRevision(), docs.reloadEpoch());
         CompletionStage<ModuleLifecycleResult> result = switch (operation) {
             case ENABLE -> registry.enableAsync(request);
             case DISABLE -> registry.disableAsync(request);
