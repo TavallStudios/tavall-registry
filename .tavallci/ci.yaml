@@ -6,8 +6,8 @@ source:
 
 build:
   type: gradle
-  java: 25
-  gradle: 9.6.1
+  java: 27
+  gradle: 9.9.4
 
 resources:
   mode: SYSTEM

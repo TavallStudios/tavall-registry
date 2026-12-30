@@ -10,7 +10,7 @@ group = "org.tavall"
 version = providers.gradleProperty("tavallRegistryVersion").orElse("1.4.1").get()
 
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(25)
+    toolchain.languageVersion = JavaLanguageVersion.of(27)
     withSourcesJar()
     withJavadocJar()
 }
